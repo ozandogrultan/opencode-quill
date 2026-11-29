@@ -341,11 +341,8 @@ export class WordPredictor {
     return resolved
   }
 
-  private followCount(previous: string | undefined, pair: string | undefined, word: string): number {
-    return Math.max(
-      previous ? this.personal.bigrams.get(`${previous}\0${word}`) ?? 0 : 0,
-      pair ? this.personal.trigrams.get(`${pair}\0${word}`) ?? 0 : 0,
-    )
+  private followCount(previous: string | undefined, word: string): number {
+    return previous ? this.personal.bigrams.get(`${previous}\0${word}`) ?? 0 : 0
   }
 
   candidates(query: CompletionQuery, limit = 5, summoned = false, allowContractionReplacement = true): Prediction[] {
@@ -421,7 +418,7 @@ export class WordPredictor {
         }
         const confidence = bestWeight < 1 ? typoConfidence(bestScore, sum, summoned) : query.next ? bestScore : bestScore / (sum || 1)
         const gate = query.next
-          ? bestScore >= CONFIDENCE && (bestScore >= NEXT_SURE || this.followCount(previous, pair, best) >= NEXT_SUPPORT)
+          ? bestScore >= CONFIDENCE && (!this.grammar.prose || bestScore >= NEXT_SURE || this.followCount(previous, best) >= NEXT_SUPPORT)
           : confidence! >= threshold && (!this.grammar.prose || bestScore >= EXACT_RATIO * exact)
         if (!bestScore || confidence === undefined || (bestWeight === 1 && !gate && !summoned)) {
           if (!predictions.length) return []

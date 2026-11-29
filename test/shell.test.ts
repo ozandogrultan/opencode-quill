@@ -70,7 +70,7 @@ test("completes learned commands, subcommands and flags with their original case
 })
 
 test("minimum word length also filters shell completions and next words", () => {
-  const { model } = trained(["git log", "git status"], 5)
+  const { model } = trained(["git log", "git status"])
   const predictor = new WordPredictor([], shellGrammar, 5)
   predictor.setPersonal(model.snapshot())
   expect(predictor.candidates(query("git lo")!)).toEqual([])

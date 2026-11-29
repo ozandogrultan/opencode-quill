@@ -897,3 +897,16 @@ test("a next word needs five sightings unless it is the clear favourite", () => 
   expect(suggest(5, 8)).toEqual(["builds", "tests"])
   expect(suggest(4, 3)).toEqual(["tests"])
 })
+
+test("summoning lists next words that the count gate hides", () => {
+  const model = new PersonalModel()
+  model.observe([
+    ...Array.from({ length: 4 }, (_, index) => ({ id: `a${index}`, text: "please run tests" })),
+    ...Array.from({ length: 4 }, (_, index) => ({ id: `b${index}`, text: "please run builds" })),
+  ])
+  const predictor = new WordPredictor(frequencies)
+  predictor.setPersonal(model.snapshot())
+  const query = completionQuery("please run ", 11)!
+  expect(predictor.candidates(query)).toEqual([])
+  expect(predictor.candidates(query, 5, true).map((candidate) => candidate.word).sort()).toEqual(["builds", "tests"])
+})
