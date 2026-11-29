@@ -1,6 +1,7 @@
-export type PerPrompt = { metrics: string[]; split?: string; online?: boolean; alternatives?: boolean; prose: number[][] }
+export type PerPrompt = { metrics: string[]; split?: string; online?: boolean; alternatives?: boolean; prose: number[][]; sessions?: number[] }
 
 const REPORTED: [string, string, boolean][] = [
+  ["keysSaved", "net keys saved, automatic", true],
   ["wrongShown", "wrong shown", false],
   ["prefixSaved", "chars saved, prefix", true],
   ["nextSaved", "chars saved, next-word", true],
@@ -36,6 +37,12 @@ export function pairedBootstrap(differences: number[], resamples = 2000, seed = 
   return { total, low, high, excludesZero: low > 0 || high < 0 }
 }
 
+function byCluster(differences: number[], sessions: number[]): number[] {
+  const sums = new Map<number, number>()
+  differences.forEach((difference, i) => sums.set(sessions[i], (sums.get(sessions[i]) ?? 0) + difference))
+  return [...sums.values()]
+}
+
 export function bootstrapReport(before: PerPrompt, after: PerPrompt, resamples = 2000, seed = 1): string {
   if (before.prose.length !== after.prose.length) throw new Error("per-prompt files cover different numbers of prompts")
   if (!before.prose.length) throw new Error("per-prompt files are empty")
@@ -44,13 +51,19 @@ export function bootstrapReport(before: PerPrompt, after: PerPrompt, resamples =
   const words = [before.metrics.indexOf("words"), after.metrics.indexOf("words")]
   if (words[0] < 0 || words[1] < 0) throw new Error("per-prompt files lack the words column")
   if (before.prose.some((row, i) => row[words[0]] !== after.prose[i][words[1]])) throw new Error("per-prompt files cover different prompts (words per prompt differ)")
+  const clustered = !!(before.sessions && after.sessions)
+  if (clustered && (before.sessions!.length !== before.prose.length || before.sessions!.some((session, i) => session !== after.sessions![i]))) {
+    throw new Error("per-prompt files cover different sessions (session indexes differ)")
+  }
   const comparable = !!(before.alternatives && after.alternatives)
-  const lines = [`paired bootstrap: ${before.prose.length} prompts, ${resamples} resamples, seed ${seed}; difference = after - before, summed over prompts`]
+  const unit = clustered ? `resampling ${new Set(before.sessions).size} sessions` : "resampling prompts (no session indexes in both files)"
+  const lines = [`paired bootstrap: ${before.prose.length} prompts, ${unit}, ${resamples} resamples, seed ${seed}; difference = after - before, summed over prompts`]
   for (const [key, label, higherIsBetter] of REPORTED) {
     const column = before.metrics.indexOf(key)
     const other = after.metrics.indexOf(key)
     if (column < 0 || other < 0 || (key === "netSaved" && !comparable)) continue
-    const { total, low, high, excludesZero } = pairedBootstrap(before.prose.map((row, i) => after.prose[i][other] - row[column]), resamples, seed)
+    const differences = before.prose.map((row, i) => after.prose[i][other] - row[column])
+    const { total, low, high, excludesZero } = pairedBootstrap(clustered ? byCluster(differences, before.sessions!) : differences, resamples, seed)
     const verdict = !excludesZero ? "CI includes 0" : (total > 0) === higherIsBetter ? "better, CI excludes 0" : "worse, CI excludes 0"
     lines.push(`  ${label.padEnd(26)}${String(total).padStart(7)}  95% CI [${low}, ${high}]  ${verdict}`)
   }
