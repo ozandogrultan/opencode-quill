@@ -4,6 +4,17 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.6] - 2026-11-29
+
+### Changed
+
+- **predictor:** Skip ranking candidates below the cut-off (#50)
+
+### Fixed
+
+- **predictor:** Require more evidence for weak next-word suggestions (#49)
+- **composer:** Act on unpainted state for summon and accept, with review fixes (#48)
+
 ## [0.10.5] - 2026-11-28
 
 ### Fixed
@@ -229,6 +240,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.10.6]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.3...v0.10.4
 [0.10.3]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.2...v0.10.3
