@@ -288,4 +288,7 @@ test("shows every option warning in one toast", async () => {
     message: "tab in summonKeys ignored: already bound in acceptKeys\na,b in summonKeys ignored: keys must not contain commas",
     variant: "warning",
   })
+  fixture.emit("session.execution.started")
+  await settle()
+  expect(fixture.toast).toHaveBeenCalledTimes(1)
 })

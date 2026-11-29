@@ -21,7 +21,9 @@ export function resolveOptions(input: Readonly<Record<string, unknown>>): Option
   const claim = (name: string, list: string[], warn: boolean) => {
     for (const key of list) {
       const owner = owners.get(key.toLowerCase())
-      if (key.includes(",")) {
+      if (["up", "down"].includes(key.toLowerCase())) {
+        if (warn) warnings.push(`${key} in ${name} ignored: already bound to the picker`)
+      } else if (key.includes(",")) {
         if (warn) warnings.push(`${key} in ${name} ignored: keys must not contain commas`)
       } else if (owner) {
         if (warn) warnings.push(`${key} in ${name} ignored: already bound in ${owner}`)

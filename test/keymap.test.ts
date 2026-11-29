@@ -145,3 +145,11 @@ test("hints show the first displayable shortcut and skip control characters", ()
   expect(displayShortcut(["\t", "\u009b"])).toBeUndefined()
   expect(displayShortcut([])).toBeUndefined()
 })
+
+test("keys bound to the picker arrows are dropped with a warning", () => {
+  expect(resolveOptions({ summonKeys: ["Up", "ctrl+y"], cycleNextKeys: ["down"] })).toMatchObject({
+    summonKeys: ["ctrl+y"],
+    cycleNextKeys: [],
+    warnings: ["down in cycleNextKeys ignored: already bound to the picker", "Up in summonKeys ignored: already bound to the picker"],
+  })
+})

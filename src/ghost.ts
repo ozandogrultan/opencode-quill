@@ -261,7 +261,10 @@ export class ComposerGhost {
     if (!shown || !this.visible()) return false
     const { memo } = shown
     const prediction = memo.predictions[memo.index]
-    if (prediction !== shown.prediction && (!this.pickerVisible() || !this.fits(prediction))) return false
+    if (prediction !== shown.prediction && (!this.pickerVisible() || !this.fits(prediction))) {
+      this.editor.requestRender()
+      return true
+    }
     const marks = this.editor.extmarks.getAll()
     if (!completionQuery(memo.text, memo.offset, this.protectedRanges(marks), this.completeAtLineEnd, memo.predictor.grammar)) return false
     if ((marks.length || memo.offset !== memo.text.length) && prediction.replace) return false
@@ -317,7 +320,13 @@ export class ComposerGhost {
     const text = this.editor.plainText
     const offset = this.offset()
     const automatic = this.prediction(text, offset)
-    if (automatic && this.fits(automatic)) return false
+    if (automatic && this.fits(automatic)) {
+      const memo = this.memo!
+      if (!memo.predictions.some((prediction, index) => index !== memo.index && this.fits(prediction))) return false
+      memo.picker = true
+      this.editor.requestRender()
+      return true
+    }
     const predictor = this.active()
     const marks = this.editor.extmarks.getAll()
     const query = completionQuery(text, offset, this.protectedRanges(marks), this.completeAtLineEnd, predictor.grammar)

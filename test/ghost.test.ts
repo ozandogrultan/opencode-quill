@@ -219,7 +219,8 @@ test("cycles confident alternatives without editing, wraps, and accepts with nat
   expect(fixture.captureCharFrame()).toContain("please complete  1/2")
   expect(fixture.ghost.cycle(1)).toBe(true)
   expect(fixture.editor.plainText).toBe("please comp")
-  expect(fixture.ghost.accept()).toBe(false)
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please comp")
   await fixture.renderOnce()
   expect(fixture.captureCharFrame()).toContain("please compare  2/2")
   expect(fixture.ghost.cycle(1)).toBe(true)
@@ -874,4 +875,37 @@ test("a scroll between paint and keypress hides the picker from the arrow comman
   expect(down.run()).toBe(false)
   delete (fixture.editor as unknown as Record<string, unknown>).visualCursor
   expect(fixture.ghost.pickerVisible()).toBe(true)
+})
+
+test("summon before the first repaint acts on the fitting automatic candidates", async () => {
+  const fixture = await setup("please lo", 60, false, () => false, 7, "Ctrl+Y")
+  const model = new PersonalModel()
+  model.observe(["local", "locally", "location"].flatMap((word) =>
+    [1, 2, 3, 4, 5, 6].map((number) => ({ id: `${word}:${number}`, text: `please ${word}` }))))
+  fixture.predictor.setPersonal(model.snapshot())
+  fixture.editor.insertText("c")
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please loc")
+})
+
+test("summon before repaint without alternatives still falls through", async () => {
+  const fixture = await setup("please comp", 60, false, () => false, 7, "Ctrl+Y")
+  fixture.editor.insertText("l")
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(false)
+})
+
+test("a contraction replacement is not offered mid-draft when attachments are present", async () => {
+  const fixture = await setup("[Image 1] please cant", 60, true)
+  fixture.editor.extmarks.create({ start: 0, end: 9, virtual: true })
+  const model = new PersonalModel()
+  model.observe(["please can't", "please can't", "please can't"].map((text, id) => ({ text, id: String(id) })))
+  fixture.predictor.setPersonal(model.snapshot())
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).not.toContain("→")
+  expect(fixture.ghost.accept()).toBe(fixture.ghost.visible())
+  expect(fixture.editor.plainText).not.toContain("can't")
 })
