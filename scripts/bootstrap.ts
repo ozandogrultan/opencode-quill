@@ -51,17 +51,22 @@ export function bootstrapReport(before: PerPrompt, after: PerPrompt, resamples =
   const words = [before.metrics.indexOf("words"), after.metrics.indexOf("words")]
   if (words[0] < 0 || words[1] < 0) throw new Error("per-prompt files lack the words column")
   if (before.prose.some((row, i) => row[words[0]] !== after.prose[i][words[1]])) throw new Error("per-prompt files cover different prompts (words per prompt differ)")
-  const clustered = !!(before.sessions && after.sessions)
+  if (!before.sessions !== !after.sessions) throw new Error("per-prompt files disagree on session indexes (rerun both with the same eval)")
+  const clustered = !!before.sessions
   if (clustered && (before.sessions!.length !== before.prose.length || before.sessions!.some((session, i) => session !== after.sessions![i]))) {
     throw new Error("per-prompt files cover different sessions (session indexes differ)")
   }
   const comparable = !!(before.alternatives && after.alternatives)
-  const unit = clustered ? `resampling ${new Set(before.sessions).size} sessions` : "resampling prompts (no session indexes in both files)"
+  const unit = clustered ? `resampling ${new Set(before.sessions).size} sessions` : "resampling prompts (no session indexes)"
   const lines = [`paired bootstrap: ${before.prose.length} prompts, ${unit}, ${resamples} resamples, seed ${seed}; difference = after - before, summed over prompts`]
   for (const [key, label, higherIsBetter] of REPORTED) {
     const column = before.metrics.indexOf(key)
     const other = after.metrics.indexOf(key)
-    if (column < 0 || other < 0 || (key === "netSaved" && !comparable)) continue
+    if (key === "netSaved" && !comparable) continue
+    if (column < 0 || other < 0) {
+      lines.push(`  ${label} skipped: missing from ${column < 0 ? "before" : "after"} file`)
+      continue
+    }
     const differences = before.prose.map((row, i) => after.prose[i][other] - row[column])
     const { total, low, high, excludesZero } = pairedBootstrap(clustered ? byCluster(differences, before.sessions!) : differences, resamples, seed)
     const verdict = !excludesZero ? "CI includes 0" : (total > 0) === higherIsBetter ? "better, CI excludes 0" : "worse, CI excludes 0"

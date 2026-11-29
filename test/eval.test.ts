@@ -269,7 +269,9 @@ test("bootstrap resamples whole sessions when both files carry them", () => {
   const report = bootstrapReport(file(), better, 50)
   expect(report).toContain("resampling 2 sessions")
   expect(report).toContain("net keys saved")
-  expect(bootstrapReport(file(), file({ sessions: undefined }), 50)).toContain("resampling prompts (no session indexes in both files)")
+  expect(bootstrapReport(file({ sessions: undefined }), file({ sessions: undefined }), 50)).toContain("resampling prompts (no session indexes)")
+  expect(() => bootstrapReport(file(), file({ sessions: undefined }))).toThrow("disagree on session indexes")
+  expect(bootstrapReport(file(), file({ metrics: ["other", "words"] }), 50)).toContain("skipped: missing from after file")
   expect(() => bootstrapReport(file(), file({ sessions: [0, 1, 1, 0] }))).toThrow("sessions")
 })
 
