@@ -11,6 +11,7 @@ const SECRET_SHAPES = new RegExp([
   /\b(?:curl|wget|https?|xh)\b.*\s(?:-u\s*|--user[\s=]+)\S*:/.source,
   /\b(?:mysql|mysqldump|mysqladmin|mariadb)\b.*\s-p\S/.source,
   /\b(?:sshpass|redis-cli|mongosh?)\b.*\s-[pa]|\b(?:docker|podman)\s+login\b.*\s-p\b|\bzip\b.*\s-P\s/.source,
+  /\bopenssl\b.*\s-k\s|\bsudo\b.*\s(?:-S\b|--stdin\b)|\s--(?:[\w-]+-)?key\b/.source,
 ].join("|"))
 const QUOTED = /"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|`[^`\n]*`?|\$\{[^}\n]*\}?|\$\([^)\n]*\)?|\$[\w@#?*!$-]*/g
 
