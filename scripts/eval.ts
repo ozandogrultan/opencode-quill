@@ -302,7 +302,7 @@ const result = {
 }
 
 if (perPromptPath) {
-    writeOutsideRepository("--per-prompt", perPromptPath, JSON.stringify({ metrics: PER_PROMPT_METRICS, split, online, alternatives: measureAlternatives, prose: result.prose.rows, shell: result.shell.rows, sessions: result.prose.sessions }))
+  writeOutsideRepository("--per-prompt", perPromptPath, JSON.stringify({ metrics: PER_PROMPT_METRICS, split, online, alternatives: measureAlternatives, prose: result.prose.rows, shell: result.shell.rows, sessions: result.prose.sessions }))
 }
 
 if (flag("--json")) {
