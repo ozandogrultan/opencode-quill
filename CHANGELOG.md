@@ -4,6 +4,13 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.7] - 2026-11-29
+
+### Fixed
+
+- **prose:** Mask keyword lines only when they look like code (#52)
+- **prose:** Judge indented blocks before masking line-leading tokens (#51)
+
 ## [0.10.6] - 2026-11-29
 
 ### Changed
@@ -240,6 +247,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.10.7]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.4...v0.10.5
 [0.10.4]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.3...v0.10.4
