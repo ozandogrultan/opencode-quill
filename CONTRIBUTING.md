@@ -38,11 +38,16 @@ with no session grouping.
 
 Recommended workflow: freeze a benchmark, tune on `--split val --online`
 (score-then-learn, as the plugin learns after every prompt), compare before and
-after with `--alternatives --per-prompt <file>` on each branch followed by
+after with `--online --per-prompt <file>` on each branch (add `--alternatives`
+to judge cycling and summoning) followed by
 `bun run eval --bootstrap <before.json> <after.json>` (paired 95% intervals),
-and report the test split once. Both files must come from the same prompts, `--split`
-and `--online` setting; the bootstrap refuses mismatches. Per-prompt files hold counts
-only, never text.
+and report the test split once. Judge a change on net keys saved (`keysSaved`):
+the keys automatic suggestions save per word, counting each word once. The
+prefix and next-word character counts are a gross breakdown that overlaps. When
+both files carry session indexes the bootstrap resamples whole sessions;
+otherwise it resamples prompts and says so. Both files must come from the same
+prompts, `--split` and `--online` setting; the bootstrap refuses mismatches.
+Per-prompt files hold counts only, never text.
 
 ## Guidelines
 
