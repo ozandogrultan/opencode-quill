@@ -61,9 +61,6 @@ export function maskProse(text: string): string {
     }
     return line
   })
-  masked = masked.replace(/(`+)[\s\S]*?(?:\1|$)/g, blank)
-  masked = masked.replace(/(?:https?:\/\/|www\.)\S+|\[[^\]\n]*\]\([^\)\n]*\)|<[^>\n]+>/g, blank)
-  masked = masked.replace(/^[ \t]*(?:[!$]|(?:const|let|var|function|class|import|export)\s|(?:Traceback|Error:)\b).*$/gm, blank)
   let list = false
   masked = masked.replace(/[^\n]+/g, (line) => {
     if (!line.trim()) return line
@@ -73,6 +70,9 @@ export function maskProse(text: string): string {
     }
     return list ? line : blank(line)
   })
+  masked = masked.replace(/(`+)[\s\S]*?(?:\1|$)/g, blank)
+  masked = masked.replace(/(?:https?:\/\/|www\.)\S+|\[[^\]\n]*\]\([^\)\n]*\)|<[^>\n]+>/g, blank)
+  masked = masked.replace(/^[ \t]*(?:[!$]|(?:const|let|var|function|class|import|export)\s|(?:Traceback|Error:)\b).*$/gm, blank)
   masked = masked.replace(/\S+/g, (token) => {
     const core = token.replace(/^["“‘([{]+|["”’),;:!?}\]]+$/g, "")
     const bare = core.endsWith(".") ? core.slice(0, -1) : core
