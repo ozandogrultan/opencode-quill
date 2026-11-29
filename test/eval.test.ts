@@ -84,6 +84,7 @@ test("scores case and apostrophes as typed and carries next-word ghost text into
     nextTop1: 1,
     nextWrong: 2,
     nextSaved: 2,
+    keysSaved: 2,
     bigramMissed: 2,
     bigramMissedNoSuggestion: 0,
     bigramMissedWrongList: 2,
@@ -91,6 +92,25 @@ test("scores case and apostrophes as typed and carries next-word ghost text into
     wordsTop5: 4,
     prefixSaved: 1,
     wrongByPrefix: { "1": 2, "2": 2 },
+  })
+})
+
+test("net keys saved credits a next-word word once and a prefix-only word by its prefix", () => {
+  expect(metrics("say İnan", "İnan")).toMatchObject({ nextSaved: 0, prefixSaved: 2, keysSaved: 2 })
+  const both = metrics("try 𐐨aaa", "try 𐐨aaa")
+  expect(both.keysSaved).toBeLessThan(both.nextSaved + both.prefixSaved)
+  expect(both.keysSaved).toBeGreaterThanOrEqual(both.nextSaved)
+})
+
+test("net keys saved equals the automatic alternative saving", () => {
+  withTemp((directory) => {
+    const path = join(directory, "prompts.json")
+    const prompts = ["run testing", "run testing", "run tracking", "run tracking", "run tracking"]
+    writeFileSync(path, JSON.stringify(prompts.map((text, id) => ({ text, id: String(id) }))))
+    const prose = JSON.parse(run("--prompts", path, "--alternatives", "--json").stdout.toString()).prose
+    expect(prose.keysSaved).toBe(prose.alternatives.automaticSaved)
+    const plain = JSON.parse(run("--prompts", path, "--json").stdout.toString()).prose
+    expect(plain.keysSaved).toBe(prose.keysSaved)
   })
 })
 
@@ -209,6 +229,8 @@ test("per-prompt output holds numbers only and stays outside the repository", ()
     expect(contents).not.toContain("secretword")
     const parsed = JSON.parse(contents)
     expect(parsed.prose).toHaveLength(1)
+    expect(parsed.metrics).toContain("keysSaved")
+    expect(parsed.sessions).toBeUndefined()
     expect(parsed.prose.flat().every((count: unknown) => typeof count === "number")).toBe(true)
     expect(run("--prompts", path, "--per-prompt", join(root, "per.json")).stderr.toString()).toContain("outside the repository")
     expect(existsSync(join(root, "per.json"))).toBe(false)
@@ -223,6 +245,34 @@ test("paired bootstrap excludes zero for a clear shift and includes it for none"
   const flat = pairedBootstrap(noise)
   expect(flat.excludesZero).toBe(false)
   expect(pairedBootstrap(noise)).toEqual(flat)
+})
+
+test("per-prompt output carries session indexes in order of first appearance", () => {
+  withTemp((directory) => {
+    const path = join(directory, "prompts.json")
+    const sessions = [...Array<string>(16).fill("a"), "b", "c", "b", "c"]
+    writeFileSync(path, JSON.stringify({ prose: sessions.map((session, i) => ({ id: String(i), text: "run tests", session, time: i })), shell: [] }))
+    const output = join(directory, "per.json")
+    expect(run("--prompts", path, "--per-prompt", output).exitCode).toBe(0)
+    const contents = readFileSync(output, "utf8")
+    expect(JSON.parse(contents).sessions).toEqual([0, 1, 0, 1])
+    expect(contents).not.toMatch(/"[abc]"/)
+  })
+})
+
+test("bootstrap resamples whole sessions when both files carry them", () => {
+  const file = (over: Partial<PerPrompt> = {}): PerPrompt => ({
+    metrics: ["keysSaved", "words"], split: "val", online: true, alternatives: false,
+    prose: [[1, 3], [2, 4], [0, 5], [1, 1]], sessions: [0, 0, 1, 1], ...over,
+  })
+  const better = file({ prose: [[2, 3], [3, 4], [1, 5], [2, 1]] })
+  const report = bootstrapReport(file(), better, 50)
+  expect(report).toContain("resampling 2 sessions")
+  expect(report).toContain("net keys saved")
+  expect(bootstrapReport(file({ sessions: undefined }), file({ sessions: undefined }), 50)).toContain("resampling prompts (no session indexes)")
+  expect(() => bootstrapReport(file(), file({ sessions: undefined }))).toThrow("disagree on session indexes")
+  expect(bootstrapReport(file(), file({ metrics: ["other", "words"] }), 50)).toContain("skipped: missing from after file")
+  expect(() => bootstrapReport(file(), file({ sessions: [0, 1, 1, 0] }))).toThrow("sessions")
 })
 
 test("paired bootstrap rejects files that are not comparable and reports skipped alternatives", () => {

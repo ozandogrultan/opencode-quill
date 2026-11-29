@@ -128,7 +128,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
   const m = {
     train: train.length, test: test.length, words: 0, wordChars: 0,
     positions: 0, shown: 0, wrongShown: 0, wrongByPrefix,
-    wordsTop1: 0, wordsTop5: 0, prefixSaved: 0,
+    wordsTop1: 0, wordsTop5: 0, keysSaved: 0, prefixSaved: 0,
     nextPositions: 0, nextShown: 0, nextTop1: 0, nextWrong: 0, nextSaved: 0,
     bigramKnown: 0, bigramMissed: 0, bigramMissedNoSuggestion: 0, bigramMissedWrongList: 0,
     endPositions: 0, endShown: 0, endHarmless: 0, endWrong: 0,
@@ -140,7 +140,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
   const rows: number[][] = []
   const tally = () => [
     m.wrongShown, m.prefixSaved, m.nextSaved, m.nextWrong, m.endWrong, alternatives.netSaved,
-    m.words, m.wordsTop1, m.nextShown, m.nextTop1,
+    m.words, m.wordsTop1, m.nextShown, m.nextTop1, m.keysSaved,
   ]
   for (const prompt of test) {
     const before = tally()
@@ -179,6 +179,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
         let cycleSaved = 0
         let best = { saved: 0, cycles: 0, summons: 0 }
         const measure = (position: NonNullable<typeof query>, visible: Prediction[], offset: number, remaining: number) => {
+          if (!visible.length && !measureAlternatives) return
           const summons = visible.length ? 0 : 1
           const choices = visible.length ? visible : predictor.candidates(position, 5, true)
           const rank = choices.findIndex((prediction) => matches(prediction, offset))
@@ -199,7 +200,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
         m.wordChars += length
         const next = replayTo(start)
         if (index > 0 && next.query?.next) {
-          if (measureAlternatives) measure(next.query, next.candidates, start, length)
+          measure(next.query, next.candidates, start, length)
           m.nextPositions++
           if (next.candidates.length) {
             m.nextShown++
@@ -224,7 +225,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
           offset += chars[k - 1].length
           const { query, candidates } = replayTo(offset)
           if (!query || query.next) continue
-          if (measureAlternatives) measure(query, candidates, offset, length - k)
+          measure(query, candidates, offset, length - k)
           m.positions++
           if (!candidates.length) continue
           m.shown++
@@ -259,6 +260,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
           m.prefixSaved += Math.max(0, length - first - 1)
         } else if (examples && length >= 3) missed.set(word, (missed.get(word) ?? 0) + 1)
         if (top5) m.wordsTop5++
+        m.keysSaved += automaticSaved
         if (measureAlternatives) {
           alternatives.wordsTop3 += Number(top3)
           alternatives.wordsTop3WithSummon += Number(top3WithSummon)
@@ -281,10 +283,14 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
       bigrams = new Map(learned.bigrams)
     }
   }
-  return { ...m, rows, alternatives: measureAlternatives ? alternatives : undefined, missedWords: examples ? [...missed].sort((a, b) => b[1] - a[1]).slice(0, 15) : undefined }
+  const seen = new Map<string, number>()
+  const sessions = test.every((prompt) => prompt.session !== undefined)
+    ? test.map((prompt) => seen.get(prompt.session!) ?? (seen.set(prompt.session!, seen.size), seen.size - 1))
+    : undefined
+  return { ...m, rows, sessions, alternatives: measureAlternatives ? alternatives : undefined, missedWords: examples ? [...missed].sort((a, b) => b[1] - a[1]).slice(0, 15) : undefined }
 }
 
-const PER_PROMPT_METRICS = ["wrongShown", "prefixSaved", "nextSaved", "nextWrong", "endWrong", "netSaved", "words", "wordsTop1", "nextShown", "nextTop1"]
+const PER_PROMPT_METRICS = ["wrongShown", "prefixSaved", "nextSaved", "nextWrong", "endWrong", "netSaved", "words", "wordsTop1", "nextShown", "nextTop1", "keysSaved"]
 const examples = flag("--examples")
 const result = {
   split,
@@ -296,8 +302,7 @@ const result = {
 }
 
 if (perPromptPath) {
-  const strip = (m: { rows: number[][] }) => m.rows
-  writeOutsideRepository("--per-prompt", perPromptPath, JSON.stringify({ metrics: PER_PROMPT_METRICS, split, online, alternatives: measureAlternatives, prose: strip(result.prose), shell: strip(result.shell) }))
+  writeOutsideRepository("--per-prompt", perPromptPath, JSON.stringify({ metrics: PER_PROMPT_METRICS, split, online, alternatives: measureAlternatives, prose: result.prose.rows, shell: result.shell.rows, sessions: result.prose.sessions }))
 }
 
 if (flag("--json")) {
@@ -307,21 +312,23 @@ if (flag("--json")) {
   console.log(`replay: ${online ? "score then learn (each test prompt is learned after it is scored)" : "trained once on the training prompts"}`)
   console.log(`split: ${split} (train on the oldest ${split === "val" ? 64 : 80}%, report on the next ${split === "val" ? 16 : 20}%)`)
   console.log("complete-word positions: wrong = accepting the top suggestion changes the typed word (longer-word offer, apostrophe or typo replacement); harmless = accepting leaves the typed text unchanged")
-  console.log("chars saved (code points): prefix = word length - prefix typed - 1 at the first prefix whose top-1 is right; next-word = word length - 1 when top-1 is right")
+  console.log("net keys saved (code points): per word, the most keys the automatic top-1 suggestion saves at any one position (a word is counted once)")
+  console.log("gross chars saved, not additive: prefix = word length - prefix typed - 1 at the first prefix whose top-1 is right; next-word = word length - 1 when top-1 is right")
   if (measureAlternatives) console.log("alternatives: best available action per word, assuming the list fits and the intended candidate is known")
   for (const name of ["prose", "shell"] as const) {
     const m = result[name]
     console.log(`\n${name}: train ${m.train}, test ${m.test} prompts, ${m.words} words`)
     if (!m.words) continue
     const rows: [string, string | number][] = [
+      ["net keys saved, automatic", m.keysSaved],
       ["prefix positions", m.positions],
       ["shown", m.shown],
       ["wrong shown", m.wrongShown],
       ["wrong at prefix 1/2/3/4+", Object.values(m.wrongByPrefix).join(" / ")],
       ["words completed by top-1", `${m.wordsTop1} of ${m.words}`],
       ["words within top-5", `${m.wordsTop5} of ${m.words}`],
-      ["chars saved, prefix", m.prefixSaved],
-      ["chars saved, next-word", m.nextSaved],
+      ["gross chars saved, prefix", m.prefixSaved],
+      ["gross chars saved, next-word", m.nextSaved],
       ["next-word shown / top-1 / wrong", `${m.nextShown} / ${m.nextTop1} / ${m.nextWrong}`],
       ["complete-word positions", m.endPositions],
       ["  shown / harmless / wrong", `${m.endShown} / ${m.endHarmless} / ${m.endWrong}`],
