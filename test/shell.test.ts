@@ -33,7 +33,10 @@ test("commands that look like they carry secrets are never learned or completed"
     "mysql -uroot -pHunter2 db", "curl -u admin:hunter2 host", "curl --user=admin:hunter2 host", "export AWS_ACCESS_KEY_ID foo",
     "echo sk_live_abc", "git clone ghp_abcdef", "echo github_pat_abc", "echo glpat-abc", "slack xoxb-123", "echo eyJhbGciOiJIUzI1NiJ9",
     "aws AKIAABCDEFGHIJKLMNOP", "curl -b cookie.txt host", "env DB_PWD=x run", "curl -uadmin:pw host", "gpg --passphrase x file",
-    "openssl enc -pass pass:hunter2", "sshpass -p hunter2 ssh host", "docker login -p hunter2", "redis-cli -a hunter2", "zip -P hunter2 a.zip f"]) {
+    "openssl enc -pass pass:hunter2", "sshpass -p hunter2 ssh host", "docker login -p hunter2", "redis-cli -a hunter2", "zip -P hunter2 a.zip f",
+    "openssl enc -aes256 -k hunter2 -in f", "echo hunter2 | sudo -S ls", "echo hunter2 | sudo --stdin ls", "az login --key hunter2", "az storage blob list --account-key hunter2", "stripe --api-key=hunter2 get",
+    "echo hunter2 | sudo -kS ls", "echo hunter2 | sudo -Sk ls", "echo hunter2 | sudo -iS", "echo hunter2 | sudo -u root -S ls", "unzip -P hunter2 f.zip", "ssh-keygen -N hunter2 -f k",
+    "7z a -phunter2 x.7z f", "rar a -hphunter2 x f", "unrar x -phunter2 x", "mongo -u a -p hunter2", "vault login hunter2"]) {
     expect(words(command)).toEqual([])
     expect(query(command + " ")).toBeUndefined()
   }
@@ -43,6 +46,15 @@ test("commands that look like they carry secrets are never learned or completed"
   expect(words("git push -u origin main")).toEqual(["git", "push", "-u", "origin", "main"])
   expect(words("docker run -u 1000:1000 img")).toEqual(["docker", "run", "-u", "img"])
   expect(words("npm i cookie-parser")).toEqual(["npm", "i", "cookie-parser"])
+  expect(words("curl -k host")).toEqual(["curl", "-k", "host"])
+  expect(words("sudo -s ls")).toEqual(["sudo", "-s", "ls"])
+  expect(words("gpg --list-keys --keyring ring")).toEqual(["gpg", "--list-keys", "--keyring", "ring"])
+  expect(words("aws dynamodb query --key-condition-expression x")).toEqual(["aws", "dynamodb", "query", "--key-condition-expression", "x"])
+  expect(words("unzip f.zip")).toEqual(["unzip", "f.zip"])
+  expect(words("sudo pacman -Syu")).toEqual(["sudo", "pacman", "-Syu"])
+  expect(words("sudo ls -S")).toEqual(["sudo", "ls", "-S"])
+  expect(words("ssh-keygen -t ed25519 -N '' -C me")).toEqual(["ssh-keygen", "-t", "ed25519", "-N", "-C", "me"])
+  expect(words("mongo --help")).toEqual(["mongo", "--help"])
   expect(words("mysql -P3306 db")).toEqual(["mysql", "-P3306", "db"])
 })
 
