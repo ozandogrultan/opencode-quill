@@ -4,6 +4,12 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.8] - 2026-11-29
+
+### Fixed
+
+- **shell:** Mask openssl -k, sudo -S and --key secrets (#53)
+
 ## [0.10.7] - 2026-11-29
 
 ### Fixed
@@ -247,6 +253,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.10.8]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.4...v0.10.5
