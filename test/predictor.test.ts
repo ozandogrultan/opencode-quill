@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import frequencies from "subtlex-word-frequencies"
-import { emptySnapshot, PersonalModel, trim, WordPredictor } from "../src/predictor"
+import { SEEN_LIMIT, emptySnapshot, PersonalModel, trim, WordPredictor } from "../src/predictor"
 import { completionQuery, proseGrammar } from "../src/prose"
 
 test("trim evicts the oldest entry among equal counts and keeps the row order", () => {
@@ -909,4 +909,19 @@ test("summoning lists next words that the count gate hides", () => {
   const query = completionQuery("please run ", 11)!
   expect(predictor.candidates(query)).toEqual([])
   expect(predictor.candidates(query, 5, true).map((candidate) => candidate.word).sort()).toEqual(["builds", "tests"])
+})
+
+test("learned message IDs keep only the newest entries", () => {
+  const ids = Array.from({ length: SEEN_LIMIT + 5 }, (_, index) => `session:${index}`)
+  const restored = new PersonalModel({ ...emptySnapshot(), seen: ids })
+  expect(restored.seen.size).toBe(SEEN_LIMIT)
+  expect(restored.seen.has("session:4")).toBe(false)
+  expect(restored.seen.has("session:5")).toBe(true)
+  const model = new PersonalModel()
+  model.observe(ids.map((id) => ({ id, text: "" })))
+  const snapshot = model.snapshot()
+  expect(snapshot.seen).toHaveLength(SEEN_LIMIT)
+  expect(snapshot.seen[0]).toBe("session:5")
+  expect(snapshot.seen.at(-1)).toBe(`session:${SEEN_LIMIT + 4}`)
+  expect(new PersonalModel(snapshot).snapshot().seen).toEqual(snapshot.seen)
 })
