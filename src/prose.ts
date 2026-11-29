@@ -11,6 +11,7 @@ const FILE_NAME = new RegExp(`^${FILE}$`, "u")
 const BRAND = /^(?:\p{Lu}\p{Ll}+(?:\p{Lu}\p{Ll}+|\p{Lu}{2,})|\p{Ll}\p{Lu}\p{Ll}+|macOS|iOS|iPadOS|tvOS|watchOS|visionOS)$/u
 const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/
 const INDENTED = /^(?: {4}| {0,3}\t)/
+const CODE_LINE = /^[ \t]*(?:[!$]|(?:const|let|var|function|class|import|export)(?:\s|$)|(?:Traceback|Error:)\b)/
 
 export type Word = { text: string; start: number; end: number }
 export type CompletionQuery = { before: string; prefix: string; next: boolean; words?: readonly Word[] }
@@ -63,12 +64,14 @@ export function maskProse(text: string): string {
   })
   masked = masked.replace(/(`+)[\s\S]*?(?:\1|$)/g, blank)
   masked = masked.replace(/(?:https?:\/\/|www\.)\S+|\[[^\]\n]*\]\([^\)\n]*\)|<[^>\n]+>/g, blank)
-  masked = masked.replace(/^[ \t]*(?:[!$]|(?:const|let|var|function|class|import|export)\s|(?:Traceback|Error:)\b).*$/gm, blank)
+  const source = (line: string, offset: number) => text.slice(offset, offset + line.length)
+  masked = masked.replace(/[^\n]+/g, (line, offset: number) => CODE_LINE.test(source(line, offset)) ? blank(line) : line)
   let list = false
-  masked = masked.replace(/[^\n]+/g, (line) => {
+  masked = masked.replace(/[^\n]+/g, (line, offset: number) => {
     if (!line.trim()) return line
-    if (!INDENTED.test(line)) {
-      list = LIST_MARKER.test(line)
+    const original = source(line, offset)
+    if (!INDENTED.test(original)) {
+      list = LIST_MARKER.test(original)
       return line
     }
     return list ? line : blank(line)

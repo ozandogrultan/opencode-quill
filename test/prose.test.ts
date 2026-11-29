@@ -206,6 +206,17 @@ test("bare filenames with known extensions are words, other dotted tokens and pa
   expect(completionQuery("edit src/install.sh", 19)).toBeUndefined()
 })
 
+test.each(["https://platform.openai.com/analytics/usage/responses-and-chat-completions read the do", "[usage docs](https://example.com/usage) read the do", "<https://example.com/usage> read the do", "`snake_case` read the do", "intro\nhttps://example.com/usage read the do", "https://example.com/x export the do", "`foo` import the do", "[docs](https://x.y) class the do"])("masked tokens at a line start keep the rest of the line: %s", (text) => {
+  const query = completionQuery(text, text.length)
+  expect(query).toMatchObject({ prefix: "do", next: false })
+  expect(leftContext(query!.before, query!.words).at(-1)).toBe("the")
+  expect(maskProse(text).length).toBe(text.length)
+})
+
+test.each([["`foo\n    bar`\nmore prose here", ["more", "prose", "here"]], ["a ` b\n    x ` y\nprose words", ["a", "prose", "words"]], ["- step\nhttps://x.com\n    continued text", ["step", "continued", "text"]], ["- step\n`code`\n    continued text", ["step", "continued", "text"]], ["- step\n$ npm i\n    continued text", ["step", "continued", "text"]], ["    `code` text\nprose", ["prose"]]] as const)("indentation and list state come from the typed text: %s", (text, words) => {
+  expect(proseWords(text).map((word) => word.text)).toEqual([...words])
+})
+
 test("indented lines continue list items but stay masked elsewhere", () => {
   expect(proseWords("- first item\n    continues here").map((word) => word.text)).toEqual(["first", "item", "continues", "here"])
   expect(proseWords("1. first\n\n    second paragraph\n        deeper").map((word) => word.text)).toEqual(["first", "second", "paragraph", "deeper"])
