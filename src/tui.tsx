@@ -204,7 +204,10 @@ export default Plugin.define({
         ghost?.invalidate()
       })
       createEffect(() => {
-        if (!settings.enabled) return
+        if (!settings.enabled) {
+          seeded.clear()
+          return
+        }
         const route = context.ui.router.current()
         if (route.type === "session") untrack(() => { void learn(route.sessionID, false) })
         if (seeded.size >= 8) return

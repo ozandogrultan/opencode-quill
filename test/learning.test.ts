@@ -292,3 +292,14 @@ test("shows every option warning in one toast", async () => {
   await settle()
   expect(fixture.toast).toHaveBeenCalledTimes(1)
 })
+
+test("turning quill off and on backfills recent sessions again", async () => {
+  const fixture = await setup(mock(() => Promise.resolve()))
+  await settle()
+  expect(fixture.learning.snapshot.seen).toEqual([])
+  await fixture.run("quill.toggle", "off")
+  fixture.setMessages([{ id: "later", type: "user", text: "please run tests" }])
+  await fixture.run("quill.toggle", "on")
+  await settle()
+  expect(fixture.learning.snapshot.seen).toEqual(["session:later"])
+})
