@@ -11,8 +11,8 @@ const SECRET_SHAPES = new RegExp([
   /\b(?:curl|wget|https?|xh)\b.*\s(?:-u\s*|--user[\s=]+)\S*:/.source,
   /\b(?:mysql|mysqldump|mysqladmin|mariadb)\b.*\s-p\S/.source,
   /\b(?:sshpass|redis-cli|mongo(?:sh)?)\b.*\s-[pa]|\b(?:docker|podman)\s+login\b.*\s-p\b|\b(?:un)?zip\b.*\s-P\s/.source,
-  /\bopenssl\b.*\s-k\s|\bsudo\b.*\s(?:-[A-Za-z]*S|--stdin\b)|\s--(?:[\w-]+-)?key(?![\w-])/.source,
-  /\bssh-keygen\b.*\s-N\s*\S|\b7z\b.*\s-p\S|\b(?:un)?rar\b.*\s-h?p\S|\bvault\s+login\b/.source,
+  /\bopenssl\b.*\s-k\s|\bsudo\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*(?:-[A-Za-z]*S|--stdin\b)|\s--(?:[\w-]+-)?key(?![\w-])/.source,
+  /\bssh-keygen\b.*\s-N\s*(?!''|"")\S|\b7z\b.*\s-p\S|\b(?:un)?rar\b.*\s-h?p\S|\bvault\s+login\b/.source,
 ].join("|"))
 const QUOTED = /"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|`[^`\n]*`?|\$\{[^}\n]*\}?|\$\([^)\n]*\)?|\$[\w@#?*!$-]*/g
 
