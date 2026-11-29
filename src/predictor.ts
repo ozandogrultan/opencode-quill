@@ -394,15 +394,18 @@ export class WordPredictor {
     const suggest = (typos = false): Prediction[] => {
       const ranked: { word: string; score: number; weight: number }[] = []
       const retained = typos ? Math.max(2, maximum) : maximum
+      const capacity = retained + (this.grammar.prose && candidates.has(prefix) && !query.next ? 1 : 0)
       let sum = 0
       for (const [word, weight] of candidates) {
         const base = this.score(word, context, weight < 1) + (query.next ? 0 : 0.003 * Math.min(local.get(word) ?? 0, 3))
         const score = base * weight
         sum += score
         if (this.minSuggestedWordLength && word !== prefix && [...word].length < this.minSuggestedWordLength) continue
+        const last = ranked.at(-1)
+        if (ranked.length === capacity && last && score < last.score * (1 - 1e-11)) continue
         ranked.push({ word, score: Number(score.toPrecision(12)), weight })
         ranked.sort((a, b) => b.score - a.score || (a.word < b.word ? -1 : 1))
-        if (ranked.length > retained + (this.grammar.prose && candidates.has(prefix) && !query.next ? 1 : 0)) ranked.pop()
+        if (ranked.length > capacity) ranked.pop()
       }
       const [best, runnerUp] = ranked
       if (typos && !summoned && best && runnerUp && best.weight < 1 && best.score === runnerUp.score) return []
