@@ -240,10 +240,11 @@ alternative, with or without the picker drawn.
 Cycling skips suggestions that don't fit on the cursor row. Up and Down keep
 their normal behavior when no picker is visible.
 
-Each key may be bound to only one action, and keys must not contain commas.
+Each key may be bound to only one action, keys must not contain commas, and
+`up` and `down` are reserved for the picker.
 A key repeated within a list is kept once. A key already bound by an earlier
 configured list (order: `acceptKeys`, `dismissKeys`, `cycleNextKeys`,
-`cyclePreviousKeys`, `summonKeys`) and any key containing a comma is dropped
+`cyclePreviousKeys`, `summonKeys`), `up`, `down` and any key containing a comma is dropped
 with one warning toast, which also names an action left without keys. A configured key replaces the same key in another action's
 default, so `dismissKeys: ["right"]` leaves `acceptKeys` as `["tab"]`.
 Options of the wrong type fail at startup. Keys are set only with these options;
