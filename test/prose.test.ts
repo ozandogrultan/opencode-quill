@@ -67,7 +67,7 @@ test("protected ranges are masked out of words and break left context", () => {
 
 test.each([
   "/quill", "!echo hello", "$ git status", "edit src/sub/compo", "edit foo.xyz", "edit .conf",
-  "use foo_bar", "use camelCase", "ping @alice", "https://example.com/hel", "let variable",
+  "use foo_bar", "use camelCase", "ping @alice", "https://example.com/hel", "let variable = val",
   "please `complete this", "please `complete this`", "```ts\ncomplete this", "~~~\ncomplete this",
   "    complete this", "key=secret", "--option", "use -x", "use a--b", "use a-1", "use --frozen-lock", "port 8080", "[label](link)",
 ])("does not complete non-prose: %s", (text) => {
@@ -215,6 +215,14 @@ test.each(["https://platform.openai.com/analytics/usage/responses-and-chat-compl
 
 test.each([["`foo\n    bar`\nmore prose here", ["more", "prose", "here"]], ["a ` b\n    x ` y\nprose words", ["a", "prose", "words"]], ["- step\nhttps://x.com\n    continued text", ["step", "continued", "text"]], ["- step\n`code`\n    continued text", ["step", "continued", "text"]], ["- step\n$ npm i\n    continued text", ["step", "continued", "text"]], ["    `code` text\nprose", ["prose"]]] as const)("indentation and list state come from the typed text: %s", (text, words) => {
   expect(proseWords(text).map((word) => word.text)).toEqual([...words])
+})
+
+test.each(["let me check the do", "import the do", "class names in the do", "function names in the do", "export the do", "const the do", "var the do", "function names (like these) and the do", "import os and the do", "import them as needed for the do", "from here on the do"])("sentences starting with a code keyword stay prose: %s", (text) => {
+  expect(completionQuery(text, text.length)).toMatchObject({ prefix: "do", next: false })
+})
+
+test.each(["let x = 1 and more", "const { a } = b and more", "var y: string and more", "function foo() and more", "function (a) and more", "class Foo extends Bar and more", "class Foo { and more", "import x from y and more", "import { a } from b and more", "import React, { a } and more", "import * as b and more", "import 'mod' and more", "export default foo and more", "export async function and more", "export { a } and more", "import type { A } from b and more", "import type A from b and more", "export type Foo = Bar and more", "export type { A } and more", "import numpy as np", "import os.path and more", "from os import path and more", "!echo and more", "$ git status and more", "Error: boom and more", "Traceback (most recent call last) and more"])("code lines stay masked: %s", (text) => {
+  expect(proseWords(text)).toEqual([])
 })
 
 test("indented lines continue list items but stay masked elsewhere", () => {

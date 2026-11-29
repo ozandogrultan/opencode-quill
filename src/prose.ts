@@ -11,7 +11,7 @@ const FILE_NAME = new RegExp(`^${FILE}$`, "u")
 const BRAND = /^(?:\p{Lu}\p{Ll}+(?:\p{Lu}\p{Ll}+|\p{Lu}{2,})|\p{Ll}\p{Lu}\p{Ll}+|macOS|iOS|iPadOS|tvOS|watchOS|visionOS)$/u
 const LIST_MARKER = /^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]/
 const INDENTED = /^(?: {4}| {0,3}\t)/
-const CODE_LINE = /^[ \t]*(?:[!$]|(?:const|let|var|function|class|import|export)(?:\s|$)|(?:Traceback|Error:)\b)/
+const CODE_LINE = /^[ \t]*(?:[!$]|(?:const|let|var)\s+(?:[\w$]+\s*[=:;]|[{[])|function\s*\*?\s*[\w$]*\(|class\s+[\w$]+\s*(?:\{|extends\b)|import\s+type\s+(?:[{*]|[\w$]+\s*(?:,|from\b))|import\s*(?:[\w$]+\s*(?:,|from\b)|[{*("'])|import\s+[\w$]+(?:\.[\w$]+)+|import\s+[\w$.]+\s+as\s+[\w$]+\s*$|from\s+[\w$.]+\s+import\b|export\s+(?:default|const|let|var|function|class|async|interface|enum)\b|export\s+type\s+(?:\{|[\w$]+\s*[=<])|export\s*[{*]|Traceback\b|Error:)/
 
 export type Word = { text: string; start: number; end: number }
 export type CompletionQuery = { before: string; prefix: string; next: boolean; words?: readonly Word[] }
