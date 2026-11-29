@@ -217,11 +217,11 @@ test.each([["`foo\n    bar`\nmore prose here", ["more", "prose", "here"]], ["a `
   expect(proseWords(text).map((word) => word.text)).toEqual([...words])
 })
 
-test.each(["let me check the do", "import the do", "class names in the do", "function names in the do", "export the do", "const the do", "var the do"])("sentences starting with a code keyword stay prose: %s", (text) => {
+test.each(["let me check the do", "import the do", "class names in the do", "function names in the do", "export the do", "const the do", "var the do", "function names (like these) and the do", "import os and the do", "import them as needed for the do", "from here on the do"])("sentences starting with a code keyword stay prose: %s", (text) => {
   expect(completionQuery(text, text.length)).toMatchObject({ prefix: "do", next: false })
 })
 
-test.each(["let x = 1 and more", "const { a } = b and more", "var y: string and more", "function foo() and more", "function (a) and more", "class Foo extends Bar and more", "class Foo { and more", "import x from y and more", "import { a } from b and more", "import React, { a } and more", "import * as b and more", "import 'mod' and more", "export default foo and more", "export async function and more", "export { a } and more", "!echo and more", "$ git status and more", "Error: boom and more", "Traceback (most recent call last) and more"])("code lines stay masked: %s", (text) => {
+test.each(["let x = 1 and more", "const { a } = b and more", "var y: string and more", "function foo() and more", "function (a) and more", "class Foo extends Bar and more", "class Foo { and more", "import x from y and more", "import { a } from b and more", "import React, { a } and more", "import * as b and more", "import 'mod' and more", "export default foo and more", "export async function and more", "export { a } and more", "import type { A } from b and more", "import type A from b and more", "export type Foo = Bar and more", "export type { A } and more", "import numpy as np", "import os.path and more", "from os import path and more", "!echo and more", "$ git status and more", "Error: boom and more", "Traceback (most recent call last) and more"])("code lines stay masked: %s", (text) => {
   expect(proseWords(text)).toEqual([])
 })
 
