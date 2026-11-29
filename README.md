@@ -307,7 +307,7 @@ Quill learns from your own submitted prompts, never from assistant output:
 - **Confidence gating:** a suggestion is shown only when it clears a
   confidence threshold, which is stricter for next-word predictions than for
   prefix completions. In prose, a next word also needs five sightings
-  after the previous word unless it scores at least 0.5. In prose, single-letter prefixes and two-letter prefixes
+  after the previous word unless it scores at least 0.5, and single-letter prefixes and two-letter prefixes
   without repeated context also require higher confidence. When the typed prose
   word is itself a candidate (a vocabulary word or one typed earlier in the draft), a longer word is offered only if it clears
   the same confidence and scores at least 70% as high as the typed word in the
