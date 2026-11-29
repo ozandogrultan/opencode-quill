@@ -623,8 +623,8 @@ test("a trigram context whose continuations were each seen once does not discoun
 test("next-word queries score only words that follow the context", () => {
   const model = new PersonalModel()
   model.observe([
-    ...Array.from({ length: 3 }, (_, index) => ({ id: `a${index}`, text: "please run tests" })),
-    ...Array.from({ length: 3 }, (_, index) => ({ id: `b${index}`, text: "please run builds" })),
+    ...Array.from({ length: 5 }, (_, index) => ({ id: `a${index}`, text: "please run tests" })),
+    ...Array.from({ length: 5 }, (_, index) => ({ id: `b${index}`, text: "please run builds" })),
   ])
   const predictor = new WordPredictor(frequencies)
   predictor.setPersonal(model.snapshot())
@@ -639,7 +639,7 @@ test("a continuation seen once after the exact pair keeps its trigram support", 
   const prompts = (text: string, count: number, key: string) => Array.from({ length: count }, (_, index) => ({ id: `${key}${index}`, text }))
   model.observe([
     ...prompts("create a new", 1, "a"), ...prompts("create a file", 1, "b"),
-    ...["new", "file", "test", "plan", "draft"].flatMap((word) => prompts(`a ${word}`, 2, word)),
+    ...["new", "file", "test", "plan", "draft"].flatMap((word) => prompts(`a ${word}`, 5, word)),
   ])
   const predictor = new WordPredictor([])
   predictor.setPersonal(model.snapshot())
@@ -880,4 +880,20 @@ test("a chain of near-equal scores ranks the same whatever the candidate order",
     spyOn(predictor as unknown as { score(word: string): number }, "score").mockImplementation((word: string) => 0.4 * scores[word])
     expect(predictor.candidates(completionQuery("ze", 2)!, 2, true).map(({ word }) => word)).toEqual(["zec", "zeb"])
   }
+})
+
+test("a next word needs five sightings unless it is the clear favourite", () => {
+  const suggest = (first: number, second: number) => {
+    const model = new PersonalModel()
+    model.observe([
+      ...Array.from({ length: first }, (_, index) => ({ id: `a${index}`, text: "please run tests" })),
+      ...Array.from({ length: second }, (_, index) => ({ id: `b${index}`, text: "please run builds" })),
+    ])
+    const predictor = new WordPredictor(frequencies)
+    predictor.setPersonal(model.snapshot())
+    return predictor.candidates(completionQuery("please run ", 11)!).map((candidate) => candidate.word)
+  }
+  expect(suggest(4, 4)).toEqual([])
+  expect(suggest(5, 8)).toEqual(["builds", "tests"])
+  expect(suggest(4, 3)).toEqual(["tests"])
 })
