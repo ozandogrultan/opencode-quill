@@ -22,6 +22,9 @@ const measureAlternatives = flag("--alternatives")
 const showReplacements = flag("--replacements")
 const online = flag("--online")
 const perPromptPath = value("--per-prompt")
+const measurePhrases = flag("--phrases")
+const PHRASE_THRESHOLDS = [0.3, 0.5, 0.7]
+const PHRASE_WORDS = 3
 
 if (flag("--probes")) {
   const { printProbes, runProbes } = await import("./probes")
@@ -116,6 +119,50 @@ function changesPrefix(prediction: Prediction, typed: string): boolean {
   return !prediction.word.startsWith(proseGrammar.normalize(typed))
 }
 
+type Typing = { keys: number; accepts: number; shown: number; wrong: number; accepted: number; extraWords: number }
+
+function typeOut(grammar: Grammar, predictor: WordPredictor, text: string, threshold?: number): Typing {
+  const typing: Typing = { keys: 0, accepts: 0, shown: 0, wrong: 0, accepted: 0, extraWords: 0 }
+  const exact = (draft: string) => text.startsWith(draft) && !/^[\p{L}\p{N}\p{M}'’_-]/u.test(text.slice(draft.length, draft.length + 2))
+  let cursor = 0
+  while (cursor < text.length) {
+    const query = completionQuery(text.slice(0, cursor), cursor, [], true, grammar)
+    const top = query ? predictor.candidates(query)[0] : undefined
+    let next = cursor + (text.codePointAt(cursor)! > 0xffff ? 2 : 1)
+    if (top) {
+      const word = text.slice(0, cursor - (top.replace ?? 0)) + top.suffix
+      let draft = word
+      let words = 0
+      while (threshold !== undefined && words < PHRASE_WORDS) {
+        const spaced = draft + " "
+        const chained = completionQuery(spaced, spaced.length, [], true, grammar)
+        const candidate = chained?.next ? predictor.candidates(chained)[0] : undefined
+        if (!candidate || candidate.confidence < threshold) break
+        draft = spaced + candidate.suffix
+        words++
+      }
+      if (words && exact(draft)) {
+        typing.shown++
+        typing.accepted++
+        typing.extraWords += words
+        next = draft.length
+      } else {
+        if (words) {
+          typing.shown++
+          typing.wrong++
+        }
+        if (word.length > cursor && exact(word)) {
+          typing.accepts++
+          next = word.length
+        }
+      }
+    }
+    typing.keys++
+    cursor = next
+  }
+  return typing
+}
+
 function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
   const { train, test } = partition(prompts)
   let model = new PersonalModel(undefined, grammar)
@@ -137,6 +184,11 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
   }
   const missed = new Map<string, number>()
   const alternatives = { wordsTop3: 0, wordsTop3WithSummon: 0, automaticSaved: 0, cycleSaved: 0, netSaved: 0, cyclePresses: 0, summonPresses: 0, acceptPresses: 0 }
+  const phrases = {
+    chars: 0,
+    single: { keys: 0, accepts: 0 },
+    thresholds: PHRASE_THRESHOLDS.map((threshold) => ({ threshold, keys: 0, accepts: 0, shown: 0, wrong: 0, accepted: 0, extraWords: 0 })),
+  }
   const rows: number[][] = []
   const tally = () => [
     m.wrongShown, m.prefixSaved, m.nextSaved, m.nextWrong, m.endWrong, alternatives.netSaved,
@@ -273,6 +325,16 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
         }
       }
     }
+    if (measurePhrases) {
+      phrases.chars += [...prompt.text].length
+      const single = typeOut(grammar, predictor, prompt.text)
+      phrases.single.keys += single.keys
+      phrases.single.accepts += single.accepts
+      for (const entry of phrases.thresholds) {
+        const typing = typeOut(grammar, predictor, prompt.text, entry.threshold)
+        for (const key of ["keys", "accepts", "shown", "wrong", "accepted", "extraWords"] as const) entry[key] += typing[key]
+      }
+    }
     const after = tally()
     rows.push(after.map((count, index) => count - before[index]))
     if (online) {
@@ -287,7 +349,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
   const sessions = test.every((prompt) => prompt.session !== undefined)
     ? test.map((prompt) => seen.get(prompt.session!) ?? (seen.set(prompt.session!, seen.size), seen.size - 1))
     : undefined
-  return { ...m, rows, sessions, alternatives: measureAlternatives ? alternatives : undefined, missedWords: examples ? [...missed].sort((a, b) => b[1] - a[1]).slice(0, 15) : undefined }
+  return { ...m, rows, sessions, alternatives: measureAlternatives ? alternatives : undefined, phrases: measurePhrases ? phrases : undefined, missedWords: examples ? [...missed].sort((a, b) => b[1] - a[1]).slice(0, 15) : undefined }
 }
 
 const PER_PROMPT_METRICS = ["wrongShown", "prefixSaved", "nextSaved", "nextWrong", "endWrong", "netSaved", "words", "wordsTop1", "nextShown", "nextTop1", "keysSaved"]
@@ -315,6 +377,7 @@ if (flag("--json")) {
   console.log("net keys saved (code points): per word, the most keys the automatic top-1 suggestion saves at any one position (a word is counted once)")
   console.log("gross chars saved, not additive: prefix = word length - prefix typed - 1 at the first prefix whose top-1 is right; next-word = word length - 1 when top-1 is right")
   if (measureAlternatives) console.log("alternatives: best available action per word, assuming the list fits and the intended candidate is known")
+  if (measurePhrases) console.log(`phrases: greedy typing, one key per character or accept; chained next words (up to ${PHRASE_WORDS}) are shown while each step's confidence meets the threshold and accepted only when all are right`)
   for (const name of ["prose", "shell"] as const) {
     const m = result[name]
     console.log(`\n${name}: train ${m.train}, test ${m.test} prompts, ${m.words} words`)
@@ -346,6 +409,14 @@ if (flag("--json")) {
       console.log(`  top-3 words, visible / summoned  ${a.wordsTop3} / ${a.wordsTop3WithSummon} of ${m.words} (summoned includes visible)`)
       console.log(`  net saved, automatic / cycle / summon  ${a.automaticSaved} / ${a.cycleSaved} / ${a.netSaved}`)
       console.log(`  presses, accept / cycle / summon  ${a.acceptPresses} / ${a.cyclePresses} / ${a.summonPresses}`)
+    }
+    if (m.phrases) {
+      const p = m.phrases
+      console.log(`  phrases, keys for ${p.chars} chars  single-word ${p.single.keys} (${p.single.accepts} accepts)`)
+      for (const e of p.thresholds) {
+        const delta = e.keys - p.single.keys
+        console.log(`  phrases at ${e.threshold}  keys ${e.keys} (${delta > 0 ? "+" : ""}${delta}), shown ${e.shown}, wrong ${e.wrong}, accepted ${e.accepted} (+${e.extraWords} words)`)
+      }
     }
     if (m.missedWords) console.log(`  top missed words: ${m.missedWords.map(([word, count]) => `${word}:${count}`).join(" ")}`)
   }
