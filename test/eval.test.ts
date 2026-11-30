@@ -314,3 +314,19 @@ test("json output records the replay mode", () => {
     expect(json("--online", "--alternatives")).toMatchObject({ online: true, alternatives: true })
   })
 })
+
+test("phrase replay chains confident next words and is off by default", () => {
+  withTemp((directory) => {
+    const path = join(directory, "prompts.json")
+    writeFileSync(path, JSON.stringify(Array.from({ length: 10 }, (_, id) => ({ text: "please run the tests", id: String(id) }))))
+    const prose = JSON.parse(run("--prompts", path, "--phrases", "--json").stdout.toString()).prose
+    const [low] = prose.phrases.thresholds
+    expect(low.accepted).toBeGreaterThan(0)
+    expect(low.extraWords).toBeGreaterThan(0)
+    expect(low.keys).toBeLessThan(prose.phrases.single.keys)
+    expect(prose.phrases.single.keys).toBeLessThan(prose.phrases.chars)
+    const plain = JSON.parse(run("--prompts", path, "--json").stdout.toString()).prose
+    expect(plain.phrases).toBeUndefined()
+    expect(plain.keysSaved).toBe(prose.keysSaved)
+  })
+})
