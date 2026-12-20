@@ -85,6 +85,7 @@ export class ComposerGhost {
   private shown: PaintedSuggestion | undefined
   private dismissed: { text: string; offset: number } | undefined
   private memo: CandidateMemo | undefined
+  private offsetCache: { text: string; native: number; value: number } | undefined
   private disposed = false
   private readonly draw: (buffer: OptimizedBuffer, delta: number) => void
 
@@ -106,8 +107,12 @@ export class ComposerGhost {
     return this.shellPredictor && this.view().shell ? this.shellPredictor : this.predictor
   }
 
-  private offset(): number {
-    return this.editor.editBuffer.getTextRange(0, this.editor.cursorOffset).length
+  private offset(text: string): number {
+    const native = this.editor.cursorOffset
+    if (this.offsetCache?.text === text && this.offsetCache.native === native) return this.offsetCache.value
+    const value = this.editor.editBuffer.getTextRange(0, native).length
+    this.offsetCache = { text, native, value }
+    return value
   }
 
   private protectedRanges(marks = this.editor.extmarks.getAll()): TextRange[] {
@@ -117,8 +122,8 @@ export class ComposerGhost {
     ])
   }
 
-  private marksKey(): string {
-    return this.editor.extmarks.getAll().map((mark) => `${mark.id}:${mark.start}:${mark.end}:${mark.virtual}:${mark.typeId}:${mark.styleId}:${mark.priority}`).join()
+  private marksKey(marks = this.editor.extmarks.getAll()): string {
+    return marks.map((mark) => `${mark.id}:${mark.start}:${mark.end}:${mark.virtual}:${mark.typeId}:${mark.styleId}:${mark.priority}`).join()
   }
 
   private room(): number {
@@ -136,6 +141,7 @@ export class ComposerGhost {
 
   invalidate(): void {
     this.memo = undefined
+    this.offsetCache = undefined
     this.shown = undefined
     if (!this.editor.isDestroyed) this.editor.requestRender()
   }
@@ -144,7 +150,7 @@ export class ComposerGhost {
     if (this.dismissed && (this.dismissed.text !== text || this.dismissed.offset !== offset)) this.dismissed = undefined
     if (this.dismissed || !eligibleComposer(this.view(), text)) return
     const marks = this.editor.extmarks.getAll()
-    const signature = this.marksKey()
+    const signature = this.marksKey(marks)
     const predictor = this.active()
     const revision = predictor.modelRevision
     if (this.memo?.text === text && this.memo.offset === offset && this.memo.marks === signature && this.memo.revision === revision && this.memo.predictor === predictor) return this.memo.predictions[this.memo.index]
@@ -218,7 +224,7 @@ export class ComposerGhost {
       return
     }
     const text = this.editor.plainText
-    const offset = this.offset()
+    const offset = this.offset(text)
     const prediction = this.prediction(text, offset)
     if (!prediction) {
       if (this.memo) this.memo.picker = false
@@ -294,7 +300,7 @@ export class ComposerGhost {
     const shown = this.shown
     if (this.disposed || !shown || shown.memo !== this.memo || !eligibleComposer(this.view())) return false
     const { memo, prediction } = shown
-    return this.editor.plainText === memo.text && this.offset() === memo.offset &&
+    return this.editor.plainText === memo.text && this.offset(memo.text) === memo.offset &&
       this.marksKey() === memo.marks && this.active() === memo.predictor && memo.predictor.modelRevision === memo.revision && this.fits(prediction)
   }
 
@@ -318,7 +324,7 @@ export class ComposerGhost {
     }
     if (this.disposed || !eligibleComposer(this.view())) return false
     const text = this.editor.plainText
-    const offset = this.offset()
+    const offset = this.offset(text)
     const automatic = this.prediction(text, offset)
     if (automatic && this.fits(automatic)) {
       const memo = this.memo!
