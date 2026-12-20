@@ -1,4 +1,4 @@
-import { afterEach, expect, mock, test } from "bun:test"
+import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { createStore, produce } from "solid-js/store"
 import { emptySnapshot, PersonalModel, type Snapshot } from "../src/predictor"
 import plugin from "../src/tui"
@@ -100,7 +100,7 @@ test("deduplicates overlapping startup and route backfills", async () => {
 
 test("reopening old sessions after a large JSON restore never replays retained messages", async () => {
   const model = new PersonalModel()
-  model.observe(Array.from({ length: 8001 }, (_, index) => ({ id: `session:${index}`, text: "please complete" })))
+  model.observe(Array.from({ length: 10_005 }, (_, index) => ({ id: `session:${index}`, text: "please complete" })))
   const snapshot: Snapshot = JSON.parse(JSON.stringify(model.snapshot()))
   const fixture = await setup(async () => {}, [{ id: "0", type: "user", text: "please complete" }], undefined, "session", undefined, snapshot)
   await settle()
@@ -111,9 +111,23 @@ test("reopening old sessions after a large JSON restore never replays retained m
   ])
   fixture.emit("session.inbox.delivered")
   await settle()
-  expect(new Map(fixture.learning.snapshot.words).get("please")).toBe(8002)
-  expect(fixture.learning.snapshot.seen).toHaveLength(8002)
+  expect(new Map(fixture.learning.snapshot.words).get("please")).toBe(10_006)
+  expect(fixture.learning.snapshot.seen).toHaveLength(10_006)
   expect(fixture.learning.snapshot.seen).toContain("session:0")
+})
+
+test("new messages go through the model once and repeat events skip it", async () => {
+  const observe = spyOn(PersonalModel.prototype, "observe")
+  try {
+    const fixture = await setup(async () => {}, [{ id: "new", type: "user", text: "please complete" }])
+    await settle()
+    fixture.emit("session.inbox.delivered")
+    await settle()
+    expect(observe).toHaveBeenCalledTimes(1)
+    expect(fixture.learning.snapshot.seen).toEqual(["session:new"])
+  } finally {
+    observe.mockRestore()
+  }
 })
 
 test("overlapping session writes merge IDs into the latest draft without replay or lost learning", async () => {

@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import frequencies from "subtlex-word-frequencies"
-import { SEEN_LIMIT, emptySnapshot, PersonalModel, trim, WordPredictor } from "../src/predictor"
+import { emptySnapshot, PersonalModel, trim, WordPredictor } from "../src/predictor"
 import { completionQuery, proseGrammar } from "../src/prose"
 
 test("trim evicts the oldest entry among equal counts and keeps the row order", () => {
@@ -911,17 +911,24 @@ test("summoning lists next words that the count gate hides", () => {
   expect(predictor.candidates(query, 5, true).map((candidate) => candidate.word).sort()).toEqual(["builds", "tests"])
 })
 
-test("learned message IDs keep only the newest entries", () => {
-  const ids = Array.from({ length: SEEN_LIMIT + 5 }, (_, index) => `session:${index}`)
+test("every learned message ID is retained beyond ten thousand, including ignored inputs, across restores in one pass", () => {
+  const total = 10_005
+  const ids = Array.from({ length: total }, (_, index) => `session:${index}`)
   const restored = new PersonalModel({ ...emptySnapshot(), seen: ids })
-  expect(restored.seen.size).toBe(SEEN_LIMIT)
-  expect(restored.seen.has("session:4")).toBe(false)
-  expect(restored.seen.has("session:5")).toBe(true)
+  expect(restored.seen.size).toBe(total)
+  expect(restored.seen.has("session:0")).toBe(true)
+  const prompts = [
+    ...ids.slice(0, total - 2).map((id) => ({ id, text: "please complete" })),
+    { id: ids[total - 2], text: "hidden ".repeat(1000) },
+    { id: ids[total - 1], text: "hidden\n".repeat(13) },
+  ]
   const model = new PersonalModel()
-  model.observe(ids.map((id) => ({ id, text: "" })))
+  expect(model.observe(prompts)).toBe(true)
+  expect(model.words.get("please")).toBe(total - 2)
+  expect(model.words.has("hidden")).toBe(false)
   const snapshot = model.snapshot()
-  expect(snapshot.seen).toHaveLength(SEEN_LIMIT)
-  expect(snapshot.seen[0]).toBe("session:5")
-  expect(snapshot.seen.at(-1)).toBe(`session:${SEEN_LIMIT + 4}`)
-  expect(new PersonalModel(snapshot).snapshot().seen).toEqual(snapshot.seen)
+  expect(snapshot.seen).toEqual(ids)
+  const again = new PersonalModel(JSON.parse(JSON.stringify(snapshot)))
+  expect(again.observe(prompts)).toBe(false)
+  expect(again.snapshot()).toEqual(snapshot)
 })

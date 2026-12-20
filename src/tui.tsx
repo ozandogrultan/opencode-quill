@@ -125,8 +125,6 @@ export default Plugin.define({
               const seen = new Set(snapshot.seen)
               const prompts = promptsFor(snapshot.clearedAt)
               if (!prompts.some((prompt) => !seen.has(prompt.id))) return
-              const model = new PersonalModel(snapshot, grammar)
-              if (!model.observe(prompts)) return
               await update((draft) => {
                 if (disposed || !settings.enabled || version !== resetVersion) return
                 const session = sessionInfo(sessionID)

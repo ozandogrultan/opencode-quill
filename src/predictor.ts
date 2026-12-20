@@ -25,7 +25,6 @@ const PRIOR_LIMIT = 20_000
 const WORD_LIMIT = 8000
 const CONTEXT_LIMIT = 30_000
 const DECAY_TOTAL = 100_000
-export const SEEN_LIMIT = 10_000
 
 export function emptySnapshot(): Snapshot {
   return { version: 1, words: [], bigrams: [], trigrams: [], forms: [], seen: [] }
@@ -73,7 +72,7 @@ export class PersonalModel {
     this.bigrams = restore(snapshot.bigrams, CONTEXT_LIMIT, grammar, 2)
     this.trigrams = restore(snapshot.trigrams, CONTEXT_LIMIT, grammar, 3)
     this.forms = restore(snapshot.forms ?? [], WORD_LIMIT, grammar, 1, true)
-    this.seen = new Set(snapshot.seen.slice(-SEEN_LIMIT))
+    this.seen = new Set(snapshot.seen)
   }
 
   observe(prompts: readonly Prompt[]): boolean {
@@ -116,7 +115,7 @@ export class PersonalModel {
       bigrams: trim(this.bigrams, CONTEXT_LIMIT),
       trigrams: trim(this.trigrams, CONTEXT_LIMIT),
       forms: trim(this.forms, WORD_LIMIT),
-      seen: [...this.seen].slice(-SEEN_LIMIT),
+      seen: [...this.seen],
       ...(this.clearedAt === undefined ? {} : { clearedAt: this.clearedAt }),
     }
   }
