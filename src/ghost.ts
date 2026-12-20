@@ -12,6 +12,8 @@ export type Composer = {
   enabled: boolean
 }
 
+export type Usage = { shown: number; accepted: number; saved: number }
+
 type Alternatives = {
   summon?: string
   cycle: boolean
@@ -25,6 +27,7 @@ type Alternatives = {
 }
 
 type CandidateMemo = {
+  counted?: Set<Prediction>
   text: string
   offset: number
   marks: string
@@ -98,6 +101,7 @@ export class ComposerGhost {
     private readonly completeAtLineEnd = false,
     private readonly shellPredictor?: WordPredictor,
     private readonly alternatives?: () => Alternatives,
+    private readonly usage?: () => Usage | undefined,
   ) {
     this.draw = (buffer) => { if (!this.disposed) this.paint(buffer) }
     renderer.addPostProcessFn(this.draw)
@@ -259,6 +263,12 @@ export class ComposerGhost {
     } finally {
       buffer.popScissorRect()
     }
+    const usage = this.usage?.()
+    if (usage && !memo.counted?.has(prediction)) {
+      memo.counted ??= new Set()
+      memo.counted.add(prediction)
+      usage.shown++
+    }
     this.shown = { memo, prediction, picker: attempted ? { geometry: this.pickerGeometry(), drawn: picker } : undefined }
   }
 
@@ -276,11 +286,18 @@ export class ComposerGhost {
     if ((marks.length || memo.offset !== memo.text.length) && prediction.replace) return false
     memo.picker = false
     this.shown = undefined
+    let net = [...prediction.suffix].length
     if (prediction.replace) {
+      net -= [...memo.text.slice(memo.text.length - prediction.replace)].length
       this.editor.replaceText(memo.text.slice(0, memo.text.length - prediction.replace) + prediction.suffix)
       this.editor.gotoBufferEnd()
     } else {
       this.editor.insertText(prediction.suffix)
+    }
+    const usage = this.usage?.()
+    if (usage) {
+      usage.accepted++
+      usage.saved += Math.max(0, net - 1)
     }
     this.editor.requestRender()
     return true

@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { BoxRenderable, InputRenderable, RGBA, TextareaRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
-import { ComposerGhost, dimGhostColor, eligibleComposer, findComposer, opaqueBackground, type Composer } from "../src/ghost"
+import { ComposerGhost, dimGhostColor, eligibleComposer, findComposer, opaqueBackground, type Composer, type Usage } from "../src/ghost"
 import { completionLayer } from "../src/keymap"
 import { resolveOptions } from "../src/options"
 import { PersonalModel, WordPredictor } from "../src/predictor"
@@ -16,7 +16,7 @@ const pickerColors = {
   background: RGBA.fromValues(0.13, 0.13, 0.13, 0.3),
 }
 
-async function setup(text = "please comp", width = 60, completeAtLineEnd = false, cycle = () => false, top = 1, summon?: string) {
+async function setup(text = "please comp", width = 60, completeAtLineEnd = false, cycle = () => false, top = 1, summon?: string, usage?: () => Usage | undefined) {
   const testing = await createTestRenderer({ width, height: Math.max(8, top + 2) })
   cleanups.push(() => testing.renderer.destroy())
   const parent = new BoxRenderable(testing.renderer, { id: "composer", width, height: top + 3, paddingLeft: 2, paddingTop: top })
@@ -29,7 +29,7 @@ async function setup(text = "please comp", width = 60, completeAtLineEnd = false
   const view: Composer = { editor, normal: true, focused: editor, mode: "base", selected: false, enabled: true }
   const predictor = new WordPredictor([{ word: "complete", count: 10 }, { word: "réviser", count: 10 }])
   const ghost = new ComposerGhost(editor, predictor, () => view, () => RGBA.fromHex("#888888"), testing.renderer, completeAtLineEnd, undefined,
-    () => ({ cycle: cycle(), summon, accept: "Tab", dismiss: "Esc", colors: pickerColors }))
+    () => ({ cycle: cycle(), summon, accept: "Tab", dismiss: "Esc", colors: pickerColors }), usage)
   cleanups.push(() => ghost.dispose())
   await testing.renderOnce()
   return { ...testing, editor, ghost, view, predictor }
@@ -938,4 +938,63 @@ test("unchanged redraw skips prefix conversion and scans extmarks once", async (
   expect(fixture.ghost.visible()).toBe(false)
   range.mockRestore()
   marks.mockRestore()
+})
+
+test("usage counts each painted suggestion once and acceptance savings only on insert", async () => {
+  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const fixture = await setup("please comp", 60, false, () => false, 1, undefined, () => usage)
+  expect(usage).toEqual({ shown: 1, accepted: 0, saved: 0 })
+  await fixture.renderOnce()
+  await fixture.renderOnce()
+  expect(usage.shown).toBe(1)
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(usage).toEqual({ shown: 1, accepted: 1, saved: 3 })
+  expect(fixture.ghost.accept()).toBe(false)
+  expect(usage.accepted).toBe(1)
+})
+
+test("usage does not recount a candidate when cycling back through the picker", async () => {
+  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const fixture = await setup("please comp", 60, false, () => true, 5, "Ctrl+Y", () => usage)
+  spyOn(fixture.predictor, "candidates").mockReturnValue([
+    { word: "complete", suffix: "lete", confidence: 0.6 },
+    { word: "compare", suffix: "are", confidence: 0.4 },
+  ])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  const base = usage.shown
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(usage.shown).toBe(base)
+  expect(fixture.ghost.cycle(1)).toBe(true)
+  await fixture.renderOnce()
+  expect(usage.shown).toBe(base + 1)
+  expect(fixture.ghost.cycle(1)).toBe(true)
+  await fixture.renderOnce()
+  expect(usage.shown).toBe(base + 1)
+  expect(usage.accepted).toBe(0)
+})
+
+test("usage is not counted while the callback returns undefined", async () => {
+  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  let priv = true
+  const fixture = await setup("please comp", 60, false, () => false, 1, undefined, () => priv ? undefined : usage)
+  await fixture.renderOnce()
+  expect(usage.shown).toBe(0)
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(usage).toEqual({ shown: 0, accepted: 0, saved: 0 })
+  priv = false
+  fixture.editor.setText("please comp")
+  fixture.editor.gotoBufferEnd()
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(usage.shown).toBe(1)
+})
+
+test("a replacement with no net gain saves nothing but still counts as accepted", async () => {
+  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const fixture = await setup("please cmplete", 60, false, () => false, 1, undefined, () => usage)
+  expect(usage.shown).toBe(1)
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(usage).toEqual({ shown: 1, accepted: 1, saved: 0 })
 })
