@@ -4,6 +4,14 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.10] - 2026-12-20
+
+### Fixed
+
+- **install:** Remove retired Quill sources on upgrade
+- **learning:** Retain processed IDs beyond 10,000 messages and learn in one pass
+- **shell:** Exclude positional credentials from learning and suggestions
+
 ## [0.10.9] - 2026-11-29
 
 ### Fixed
@@ -259,6 +267,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.10.10]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.6...v0.10.7
