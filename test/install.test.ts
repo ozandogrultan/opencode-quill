@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { spawnSync } from "node:child_process"
@@ -94,4 +94,50 @@ test.each(["{", "[]", "null", '{"plugins": {}}'])("rejects invalid configuration
   expect(result.stderr).toContain("no files were changed")
   expect(readFileSync(file, "utf8")).toBe(raw)
   expect(existsSync(join(directory, "plugins"))).toBe(false)
+})
+
+test("upgrade removes stale managed files only and never touches user files", () => {
+  const directory = target()
+  expect(install(directory).status).toBe(0)
+  const plugin = join(directory, "plugins/opencode-quill")
+  const manifest = join(plugin, ".managed-files.json")
+  writeFileSync(join(plugin, "retired.ts"), "old")
+  writeFileSync(join(plugin, "mine.ts"), "user")
+  writeFileSync(join(plugin, "tui.ts"), "legacy")
+  writeFileSync(join(directory, "outside.txt"), "keep")
+  mkdirSync(join(plugin, "sub"))
+  writeFileSync(join(plugin, "sub/inner.ts"), "keep")
+  symlinkSync(join(directory, "outside.txt"), join(plugin, "link.ts"))
+  const names = JSON.parse(readFileSync(manifest, "utf8"))
+  writeFileSync(manifest, JSON.stringify([...names, "retired.ts", "../outside.txt", "sub/inner.ts", "link.ts", "tsconfig.json/../../x", "/etc/hosts", ".", ".."]))
+  expect(install(directory).status).toBe(0)
+  expect(existsSync(join(plugin, "retired.ts"))).toBe(false)
+  expect(existsSync(join(plugin, "tui.ts"))).toBe(false)
+  expect(readFileSync(join(plugin, "mine.ts"), "utf8")).toBe("user")
+  expect(readFileSync(join(plugin, "sub/inner.ts"), "utf8")).toBe("keep")
+  expect(lstatSync(join(plugin, "link.ts")).isSymbolicLink()).toBe(true)
+  expect(readFileSync(join(directory, "outside.txt"), "utf8")).toBe("keep")
+  expect(JSON.parse(readFileSync(manifest, "utf8"))).toContain("tui.tsx")
+  expect(JSON.parse(readFileSync(manifest, "utf8"))).not.toContain("retired.ts")
+})
+
+test("the installer refuses a symlinked manifest", () => {
+  const directory = target()
+  const plugin = join(directory, "plugins/opencode-quill")
+  mkdirSync(plugin, { recursive: true })
+  const outside = join(directory, "outside.json")
+  writeFileSync(outside, "[]")
+  symlinkSync(outside, join(plugin, ".managed-files.json"))
+  expect(install(directory).status).not.toBe(0)
+  expect(readFileSync(outside, "utf8")).toBe("[]")
+})
+
+test("a corrupt manifest is ignored without deleting anything", () => {
+  const directory = target()
+  expect(install(directory).status).toBe(0)
+  const plugin = join(directory, "plugins/opencode-quill")
+  writeFileSync(join(plugin, "mine.ts"), "user")
+  writeFileSync(join(plugin, ".managed-files.json"), "{")
+  expect(install(directory).status).toBe(0)
+  expect(readFileSync(join(plugin, "mine.ts"), "utf8")).toBe("user")
 })

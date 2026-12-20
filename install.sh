@@ -77,12 +77,33 @@ if (position === undefined) plugins.push(entry)
 else plugins[position] = entry
 config.plugins = plugins
 fs.mkdirSync(destination, { recursive: true })
-for (const name of fs.readdirSync(source).filter((name) => /\.tsx?$/.test(name))) {
-  fs.copyFileSync(path.join(source, name), path.join(destination, name))
+const manifestFile = path.join(destination, ".managed-files.json")
+const names = fs.readdirSync(source).filter((name) => /\.tsx?$/.test(name))
+const stale = new Set(["tui.ts"])
+const manifest = fs.lstatSync(manifestFile, { throwIfNoEntry: false })
+if (manifest && !manifest.isFile()) throw new Error("Expected a regular Quill install manifest")
+if (manifest) {
+  const contents = fs.readFileSync(manifestFile, "utf8")
+  try {
+    const previous = JSON.parse(contents)
+    if (Array.isArray(previous)) {
+      for (const name of previous) {
+        if (typeof name === "string" && /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.tsx?$/.test(name)) stale.add(name)
+      }
+    }
+  } catch {}
 }
-fs.rmSync(path.join(destination, "tui.ts"), { force: true })
+for (const name of names) fs.copyFileSync(path.join(source, name), path.join(destination, name))
 fs.copyFileSync(path.join(path.dirname(source), "tsconfig.json"), path.join(destination, "tsconfig.json"))
 fs.cpSync(dependency, path.join(destination, "node_modules", "subtlex-word-frequencies"), { recursive: true })
+if (!fs.lstatSync(destination).isSymbolicLink()) {
+  for (const name of stale) {
+    if (names.includes(name)) continue
+    const file = path.join(destination, name)
+    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) fs.unlinkSync(file)
+  }
+}
+fs.writeFileSync(manifestFile, JSON.stringify(names) + "\n")
 const temporary = path.join(configDir, `.cli.json-${require("node:crypto").randomUUID()}`)
 try {
   const mode = fs.existsSync(configFile) ? fs.statSync(configFile).mode & 0o777 : 0o600
