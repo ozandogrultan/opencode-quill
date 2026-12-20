@@ -15,7 +15,8 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
   const model = new PersonalModel()
   model.observe(Array.from({ length: 20 }, (_, index) => ({ id: `fixture:${index}`, text: index < 12 ? "please complete" : "please compare" })))
   const [learning, setLearning] = createStore({ snapshot: model.snapshot() })
-  const [settings] = createStore({ enabled: true })
+  const [settings, setSettings] = createStore({ enabled: true })
+  const notices: string[] = []
   const layers: (() => KeymapLayer)[] = []
   let footer!: (input: { sessionID?: string; mode: "normal"; showDetails: boolean }) => JSX.Element
   let home!: TextareaRenderable
@@ -27,11 +28,13 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
   const context = {
     options: {},
     theme: { text: { base: light, muted: RGBA.fromHex("#888888"), selection: dark }, background: { raised: { base: dark }, selection: light } },
-    storage: { store: (key: string) => key === "settings" ? [settings, async () => {}] : [learning, async (mutate: (draft: { snapshot: Snapshot }) => void) => { setLearning(produce(mutate)) }] },
+    storage: { store: (key: string) => key === "settings"
+      ? [settings, async (mutate: (draft: { enabled: boolean }) => void) => { setSettings(produce(mutate)) }]
+      : [learning, async (mutate: (draft: { snapshot: Snapshot }) => void) => { setLearning(produce(mutate)) }] },
     data: { session: { list: () => [], message: { sync: async () => {}, list: () => [] } }, on: () => () => {} },
     ui: {
       router: { current: () => route() === "home" ? { type: "home" } : { type: "session", sessionID: route() } },
-      toast: { show: () => {} },
+      toast: { show: ({ message }: { message: string }) => { notices.push(message) } },
       slot: (registration: { render: typeof footer }) => { footer = registration.render; return () => {} },
     },
     keymap: { mode: { current: () => "base" }, shortcuts: (id: string) => shortcuts[id] ?? [], layer: (factory: () => KeymapLayer) => { layers.push(factory) } },
@@ -47,6 +50,7 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
   </box>
   const commands = () => layers.flatMap((layer) => layer().commands ?? [])
   const accept = () => commands().find((command) => command.id === "quill.accept")!
+  const quill = (input: string) => commands().find((command) => command.id === "quill.toggle")!.run?.(input)
   const summon = () => commands().find((command) => command.id === "quill.summon")!
   const down = () => commands().find((command) => command.bind === "down")!
   const enabled = () => { const value = accept().enabled; return typeof value === "function" ? value() : value }
@@ -93,6 +97,31 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
     setRoute("home")
     await frame()
     expect(enabled(), "home rebound suggestion").toBe(true)
+    home.setText("please zorbl")
+    home.gotoBufferEnd()
+    await quill("add Zorblax")
+    await frame()
+    expect(testing.captureCharFrame()).toContain("Zorblax")
+    await quill("ignore zorblax")
+    expect(await accept().run?.()).toBe(false)
+    await frame()
+    expect(enabled()).toBe(false)
+    await quill("unignore zorblax")
+    await quill("private on")
+    await frame()
+    expect(enabled()).toBe(true)
+    await quill("stats")
+    const stats = notices.at(-1)
+    expect(stats).toContain("1 accepted")
+    await accept().run?.()
+    expect(home.plainText).toBe("please Zorblax")
+    await quill("stats")
+    expect(notices.at(-1)).toBe(stats)
+    await quill("private off")
+    home.setText("please comp")
+    home.gotoBufferEnd()
+    await frame()
+    expect(enabled()).toBe(true)
     await dispose?.()
     dispose = undefined
     expect(enabled()).toBe(false)

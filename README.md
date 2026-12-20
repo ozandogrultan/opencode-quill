@@ -199,6 +199,9 @@ Restart OpenCode after editing `cli.json`.
 | `enabled` | `boolean` | `true` | Initial default for suggestions and learning; a persisted `/quill` toggle takes precedence. |
 | `completeAtLineEnd` | `boolean` | `false` | Also append completions or next words immediately before a newline within a draft. |
 | `completeShell` | `boolean` | `true` | Initial default for shell-mode suggestions and learning; a persisted `/quill shell` toggle takes precedence. |
+| `dictionary` | `string[]` | `[]` | Prose words to suggest without training, for example `["OpenCode", "PostgreSQL"]`. |
+| `correctTypos` | `boolean` | `true` | Allow spelling, missing-apostrophe and previous-word context repairs in prose. |
+| `correctCasing` | `boolean` | `true` | Use learned capitalization and allow prose completions to change the case of typed letters. |
 | `minSuggestedWordLength` | `number` | `0` | Minimum number of characters in a suggested word, for both prose and shell suggestions; `0` allows any length. |
 | `acceptKeys` | `string[]` | `["tab", "right"]` | Keys that accept and insert the active word suggestion. |
 | `dismissKeys` | `string[]` | `["escape"]` | Keys that dismiss the visible suggestion without inserting. |
@@ -264,12 +267,43 @@ handlers remain in control. Dialogs and selections also suppress Quill.
 - `/quill` — Toggle word autocomplete on or off (persisted across sessions).
 - `/quill on` / `/quill off` — Set autocomplete explicitly.
 - `/quill shell on` / `/quill shell off` — Set shell-mode autocomplete explicitly.
+- `/quill private on` / `/quill private off` — Pause or resume learning and usage counters. Existing suggestions remain available.
+- `/quill add OpenCode` — Add a prose word with this spelling and remove any block on it.
+- `/quill forget OpenCode` — Remove a manual addition and the word's learned counts, phrases and casing. Future prompts can teach it again. The bundled vocabulary and configured dictionary still apply.
+- `/quill ignore OpenCode` / `/quill unignore OpenCode` — Block or allow a prose suggestion, including in the picker. Ignoring a word keeps its history.
+- `/quill stats` — Show learning status, model sizes, processed message count and usage for this plugin run.
+- `/quill clear shell` (alias `/quill reset shell`) — Erase only shell learning and skip older commands during backfill.
 - `/quill clear casing` (alias `/quill reset casing`) — Forget only the learned word casing (`OpenCode`, `GitHub`), keeping the vocabulary and phrases.
-- `/quill clear` (alias `/quill reset`) — Erase everything Quill has learned from your prompts and shell commands.
+- `/quill clear` (alias `/quill reset`) — Erase both learned models and reset usage counters. Manual additions, ignored words and privacy settings are preserved.
 - `quill.next` / `quill.previous` / `quill.summon` — Keymap commands for cycling
   or summoning word alternatives.
 - **Command Palette (`Ctrl+P`)** — Includes **Word autocomplete: on/off** and
   **Clear word autocomplete history**.
+
+Dictionary and ignore commands take one word of up to 32 characters, without
+spaces or slashes. Matching is case-insensitive. A manual addition takes
+precedence over the same word in the configured dictionary. Use `ignore` to
+hide a word regardless of its source.
+
+### Private mode
+
+Turn on `/quill private on` before submitting sensitive prompts. The setting
+survives restarts. Quill records the start and end times of private periods so
+future backfills can skip those messages in both models. After the first
+private period, messages without a creation time are also skipped. Explicit
+dictionary and settings changes still persist. OpenCode manages its own
+session history independently.
+
+By comparison, `/quill off` disables suggestions and learning temporarily.
+Turning Quill back on can backfill messages sent while it was off.
+
+### Usage counters
+
+Quill counts a candidate once per suggestion list when it appears inline.
+Redraws and cycling back to the same candidate do not increase the count.
+Estimated keys saved counts the extra characters inserted on acceptance,
+minus one key for accepting, with a minimum of zero. It excludes picker
+navigation. Counters stay in memory and reset on plugin reload or full clear.
 
 ## How it works
 
@@ -351,7 +385,9 @@ state directory (`$XDG_STATE_HOME` when set, otherwise `~/.local/state`):
 | Learned shell model | `opencode/<channel>/tui/plugin.quill.shell.json` |
 | Settings | `opencode/<channel>/tui/plugin.quill.settings.json` |
 
-The learned models hold word, bigram, trigram and word-casing counts plus
+Settings include the toggles, private period timestamps, manually added
+dictionary words and ignored words. The learned models hold word, bigram,
+trigram and word-casing counts plus
 processed message IDs. These include local one-to-three-word fragments from
 your prose, so the model can reveal parts of your prompts. Quill does not store
 raw prompts or full message bodies. These files stay on your machine and are

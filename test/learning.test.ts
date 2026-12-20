@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
-import { createStore, produce } from "solid-js/store"
+import { createStore, produce, unwrap } from "solid-js/store"
 import { emptySnapshot, PersonalModel, type Snapshot } from "../src/predictor"
 import plugin from "../src/tui"
 
@@ -10,14 +10,16 @@ const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-async function setup(sync: (sessionID: string) => Promise<void>, initialMessages: Message[] = [], initialWrite?: Promise<void>, route = "home", sessions: SessionInfo[] = [{ id: "session", time: { updated: 1 } }], initialSnapshot = emptySnapshot(), options: Record<string, unknown> = {}) {
+type Settings = { enabled: boolean; dictionary?: string[]; ignored?: string[] }
+
+async function setup(sync: (sessionID: string) => Promise<void>, initialMessages: Message[] = [], initialWrite?: Promise<void>, route = "home", sessions: SessionInfo[] = [{ id: "session", time: { updated: 1 } }], initialSnapshot = emptySnapshot(), options: Record<string, unknown> = {}, initialSettings: Settings = { enabled: true }) {
   let messages = initialMessages
   const perSession = new Map<string, Message[]>()
   const writes = { learning: 0, shell: 0 }
   let writeGate = initialWrite
   const [learning, setLearning] = createStore({ snapshot: structuredClone(initialSnapshot) })
   const [shell, setShell] = createStore({ snapshot: structuredClone(initialSnapshot) })
-  const [settings, setSettings] = createStore({ enabled: true })
+  const [settings, setSettings] = createStore(structuredClone(unwrap(initialSettings)))
   const listeners = new Map<string, (event: { data: { sessionID: string } }) => void>()
   const layers: (() => Layer)[] = []
   const toast = mock(() => {})
@@ -65,6 +67,7 @@ async function setup(sync: (sessionID: string) => Promise<void>, initialMessages
     learning,
     shell,
     writes,
+    settings,
     toast,
     setSessionMessages: (id: string, value: Message[]) => { perSession.set(id, value) },
     setMessages: (value: Message[]) => { messages = value },
@@ -408,4 +411,83 @@ test("a live prompt on a synced session persists before a delayed sibling resolv
   await settle()
   expect(fixture.writes.learning).toBe(2)
   expect(fixture.learning.snapshot.seen.toSorted()).toEqual(["a:m", "a:n", "b:m", "c:m"])
+})
+
+test("private periods survive restart and exclude prose, shell and undated backfills", async () => {
+  const sync = mock(async () => {})
+  const fixture = await setup(sync)
+  await settle()
+  await fixture.run("quill.toggle", "private on")
+  const time = { created: Date.now() }
+  const messages: Message[] = [
+    { type: "user", id: "hidden", text: "hidden prose", time },
+    { type: "user", id: "unknown", text: "unknown timestamp" },
+    { type: "shell", id: "cmd", command: "git status", time },
+  ]
+  fixture.setMessages(messages)
+  fixture.emit("session.execution.started")
+  await settle()
+  expect(sync).toHaveBeenCalledTimes(1)
+  expect(fixture.writes).toEqual({ learning: 0, shell: 0 })
+  await fixture.stop()
+  const restart = await setup(async () => {}, messages, undefined, "home", undefined, undefined, {}, fixture.settings)
+  await settle()
+  expect(restart.writes).toEqual({ learning: 0, shell: 0 })
+  await restart.run("quill.toggle", "private off")
+  await settle()
+  const later = { created: Date.now() + 10 }
+  const next = await setup(async () => {}, [
+    ...messages,
+    { type: "user", id: "new", text: "visible", time: later },
+    { type: "shell", id: "next", command: "git diff", time: later },
+  ], undefined, "home", undefined, undefined, {}, restart.settings)
+  await settle()
+  expect(next.learning.snapshot.seen).toEqual(["session:new"])
+  expect(next.shell.snapshot.seen).toEqual(["session:next"])
+})
+
+test("private mode stops queued writes", async () => {
+  const gate = Promise.withResolvers<void>()
+  const fixture = await setup(async () => {}, [{ type: "user", id: "queued", text: "queued" }], gate.promise)
+  await settle()
+  await fixture.run("quill.toggle", "private on")
+  gate.resolve()
+  await settle()
+  expect(fixture.learning.snapshot).toEqual(emptySnapshot())
+})
+
+test("clear shell excludes past commands from backfill without clearing prose", async () => {
+  const fixture = await setup(async () => {}, [
+    { type: "user", id: "p", text: "please review" },
+    { type: "shell", id: "s", command: "git status", time: { created: 1 } },
+  ])
+  await settle()
+  expect(fixture.shell.snapshot.words.length).toBe(2)
+  await fixture.run("quill.toggle", "clear shell")
+  fixture.emit("session.execution.started")
+  await settle()
+  expect(fixture.shell.snapshot).toEqual({ ...emptySnapshot(), clearedAt: expect.any(Number) })
+  expect(fixture.learning.snapshot.seen).toEqual(["session:p"])
+  expect(fixture.learning.snapshot.words.length).toBe(2)
+})
+
+test("manual dictionary, suppression and forgetting preserve unrelated history", async () => {
+  const fixture = await setup(async () => {}, [{ type: "user", id: "p", text: "check Quill today" }])
+  await settle()
+  const run = (input: string) => fixture.run("quill.toggle", input)
+  await run("add Quill")
+  await run("add QUILL")
+  expect(fixture.settings.dictionary).toEqual(["QUILL"])
+  await run("ignore Quill")
+  expect(fixture.settings.ignored).toEqual(["quill"])
+  await run("unignore QUILL")
+  expect(fixture.settings.ignored).toEqual([])
+  await run("forget quill")
+  fixture.emit("session.execution.started")
+  await settle()
+  expect(fixture.settings.dictionary).toEqual([])
+  expect(fixture.learning.snapshot.words).toEqual([["check", 1], ["today", 1]])
+  expect(fixture.learning.snapshot.seen).toEqual(["session:p"])
+  await run("stats")
+  expect(fixture.toast).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringMatching(/2 words.*0 shown/s) }))
 })

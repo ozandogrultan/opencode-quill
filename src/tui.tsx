@@ -4,11 +4,11 @@ import { InputRenderable, TextareaRenderable, type BoxRenderable } from "@opentu
 import { createEffect, createRoot, createSignal, onCleanup, untrack } from "solid-js"
 import { unwrap } from "solid-js/store"
 import frequencies from "subtlex-word-frequencies"
-import { proseGrammar, type Grammar } from "./prose"
-import { ComposerGhost, dimGhostColor, findComposer, opaqueBackground } from "./ghost"
+import { normalizeWord, proseGrammar, type Grammar } from "./prose"
+import { ComposerGhost, dimGhostColor, findComposer, opaqueBackground, type Usage } from "./ghost"
 import { completionLayer, displayShortcut } from "./keymap"
 import { parseQuillCommand, resolveOptions } from "./options"
-import { emptySnapshot, PersonalModel, WordPredictor } from "./predictor"
+import { emptySnapshot, forgetWord, PersonalModel, WordPredictor } from "./predictor"
 import { shellGrammar } from "./shell"
 
 export default Plugin.define({
@@ -17,7 +17,11 @@ export default Plugin.define({
     const options = resolveOptions(context.options)
     if (options.warnings.length) context.ui.toast.show({ title: "Quill", message: options.warnings.join("\n"), variant: "warning" })
     const [settings, setSettings] = context.storage.store("settings", {
-      initial: { enabled: options.enabled, shell: options.completeShell },
+      initial: {
+        enabled: options.enabled, shell: options.completeShell,
+        dictionary: [] as string[], ignored: [] as string[],
+        privatePeriods: [] as { start: number; end: number | null }[],
+      },
     })
     const [learning, setLearning] = context.storage.store("learning", {
       initial: { snapshot: emptySnapshot() },
@@ -25,7 +29,7 @@ export default Plugin.define({
     const [shellLearning, setShellLearning] = context.storage.store("shell", {
       initial: { snapshot: emptySnapshot() },
     })
-    const predictor = new WordPredictor(frequencies, proseGrammar, options.minSuggestedWordLength)
+    const predictor = new WordPredictor(frequencies, proseGrammar, options.minSuggestedWordLength, options)
     const shellPredictor = new WordPredictor([], shellGrammar, options.minSuggestedWordLength)
     const composers = new Map<string, { marker: BoxRenderable; mode: () => "normal" | "shell" }>()
     const seeded = new Set<string>()
@@ -35,8 +39,17 @@ export default Plugin.define({
     let disposed = false
     let warned = false
     let resetVersion = 0
+    const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
 
     const shellEnabled = () => settings.shell !== false
+    const privateMode = () => settings.privatePeriods?.at(-1)?.end === null
+    const canLearn = () => !disposed && settings.enabled && !privateMode()
+    const permitted = (created: number | undefined, cutoff?: number) => {
+      const periods = settings.privatePeriods
+      if (created === undefined) return cutoff === undefined && !periods?.length
+      if (cutoff !== undefined && created < cutoff) return false
+      return !periods?.some(({ start, end }) => created >= start && (end === null || created <= end))
+    }
 
     const routeKey = () => {
       const route = context.ui.router.current()
@@ -86,7 +99,7 @@ export default Plugin.define({
             background: opaqueBackground([background.raised.base, background.base], text.base),
           },
         }
-      })
+      }, () => privateMode() ? undefined : usage)
     }
 
     const sessionInfo = (sessionID: string) =>
@@ -98,14 +111,14 @@ export default Plugin.define({
     type Batch = ReturnType<typeof newBatch>
 
     const commit = async (store: typeof learning, update: typeof setLearning, grammar: Grammar, items: Item[], allowed: () => boolean = () => true) => {
-      if (disposed || !settings.enabled || !allowed() || !items.some((item) => item.candidates.length)) return
+      if (!canLearn() || !allowed() || !items.some((item) => item.candidates.length)) return
       const snapshot = unwrap(store.snapshot)
       const seen = new Set(snapshot.seen)
-      const fresh = (prompt: Candidate) => !seen.has(prompt.id) && (snapshot.clearedAt === undefined || (prompt.created !== undefined && prompt.created >= snapshot.clearedAt))
+      const fresh = (prompt: Candidate) => !seen.has(prompt.id) && permitted(prompt.created, snapshot.clearedAt)
       const todo = items.filter((item) => item.version === resetVersion && item.candidates.some(fresh))
       if (!todo.length) return
       await update((draft) => {
-        if (disposed || !settings.enabled || !allowed()) return
+        if (!canLearn() || !allowed()) return
         const latest = new PersonalModel(unwrap(draft.snapshot), grammar)
         let changed = false
         for (const item of todo) {
@@ -114,7 +127,7 @@ export default Plugin.define({
           if (!session || session.parentID) continue
           const cutoff = latest.clearedAt
           const prompts = item.candidates
-            .filter((prompt) => cutoff === undefined || (prompt.created !== undefined && prompt.created >= cutoff))
+            .filter((prompt) => permitted(prompt.created, cutoff))
             .map(({ id, text }) => ({ id, text }))
           if (latest.observe(prompts)) changed = true
         }
@@ -131,7 +144,7 @@ export default Plugin.define({
     }
 
     const learn = async (sessionID: string, announce = true, batch?: Batch) => {
-      if (disposed || !settings.enabled) return
+      if (!canLearn()) return
       if (sessionInfo(sessionID)?.parentID) return
       const active = inFlight.get(sessionID)
       if (active) {
@@ -154,7 +167,7 @@ export default Plugin.define({
           if (group) group.active++
           try {
             await Promise.all([context.data.session.sync?.(sessionID), context.data.session.message.sync(sessionID)])
-            if (disposed || !settings.enabled) return
+            if (!canLearn()) return
             if (sessionInfo(sessionID)?.parentID) return
             if (version !== resetVersion) continue
             const messages = context.data.session.message.list(sessionID)
@@ -184,7 +197,7 @@ export default Plugin.define({
           } finally {
             if (group) void leaveBatch(group)
           }
-        } while (state.pending && !disposed && settings.enabled)
+        } while (state.pending && canLearn())
       } finally {
         inFlight.delete(sessionID)
       }
@@ -201,6 +214,7 @@ export default Plugin.define({
       shellPredictor.setPersonal(cleared)
       await setLearning((draft) => { draft.snapshot = cleared })
       await setShellLearning((draft) => { draft.snapshot = cleared })
+      usage.shown = usage.accepted = usage.saved = 0
       ghost?.invalidate()
       context.ui.toast.show({ title: "Quill", message: "Word autocomplete history cleared" })
     }
@@ -214,6 +228,10 @@ export default Plugin.define({
     }
 
     const disposeEffects = createRoot((dispose) => {
+      createEffect(() => {
+        const dictionary = [...(settings.dictionary ?? []), ...options.dictionary]
+        if (predictor.setVocabulary(dictionary, settings.ignored ?? [])) ghost?.invalidate()
+      })
       createEffect(() => {
         const snapshot = learning.snapshot
         snapshot.seen.length
@@ -231,12 +249,13 @@ export default Plugin.define({
         routeKey()
         settings.enabled
         settings.shell
+        privateMode()
         context.keymap.mode.current()
         syncEditor()
         ghost?.invalidate()
       })
       createEffect(() => {
-        if (!settings.enabled) {
+        if (!canLearn()) {
           seeded.clear()
           return
         }
@@ -269,13 +288,65 @@ export default Plugin.define({
       commands: [
         {
           id: "quill.toggle",
-          title: `Word autocomplete: ${settings.enabled ? "on" : "off"}`,
+          title: `Word autocomplete: ${settings.enabled ? "on" : "off"}${privateMode() ? " (private)" : ""}`,
           description: "Toggle local word suggestions",
           group: "Prompt",
           palette: true,
           slash: { name: "quill", arguments: true },
           run: async (input) => {
             const command = parseQuillCommand(input)
+            const notify = (message: string) => context.ui.toast.show({ title: "Quill", message })
+            if (command.type === "stats") {
+              const prose = learning.snapshot
+              const shell = shellLearning.snapshot
+              const rate = usage.shown ? Math.round(100 * usage.accepted / usage.shown) : 0
+              notify([
+                `Learning: ${privateMode() ? "private" : settings.enabled ? "on" : "off"}`,
+                `Prose: ${prose.words.length} words, ${prose.bigrams.length} bigrams, ${prose.trigrams.length} trigrams`,
+                `Shell: ${shell.words.length} words · ${prose.seen.length + shell.seen.length} messages total`,
+                `This run: ${usage.shown} shown, ${usage.accepted} accepted (${rate}%), ~${usage.saved} keys saved`,
+              ].join("\n"))
+              return
+            }
+            if (command.type === "private") {
+              const now = Date.now()
+              await setSettings((draft) => {
+                const periods = draft.privatePeriods ?? []
+                const last = periods.at(-1)
+                if (command.value && last?.end !== null) draft.privatePeriods = [...periods, { start: now, end: null }]
+                if (!command.value && last?.end === null) last.end = now
+              })
+              notify(command.value ? "Private mode on: learning and usage counters paused" : "Private mode off")
+              return
+            }
+            if (command.type === "clearShell") {
+              const cleared = { ...emptySnapshot(), clearedAt: Date.now() + 1 }
+              await setShellLearning((draft) => { draft.snapshot = cleared })
+              shellPredictor.setPersonal(cleared)
+              ghost?.invalidate()
+              notify("Shell autocomplete history cleared")
+              return
+            }
+            if ("word" in command) {
+              const key = normalizeWord(command.word)
+              await setSettings((draft) => {
+                if (command.type === "add" || command.type === "forget") {
+                  const rest = (draft.dictionary ?? []).filter((word) => normalizeWord(word) !== key)
+                  draft.dictionary = command.type === "add" ? [...rest, command.word] : rest
+                }
+                if (command.type !== "forget") {
+                  const rest = (draft.ignored ?? []).filter((word) => word !== key)
+                  draft.ignored = command.type === "ignore" ? [...rest, key] : rest
+                }
+              })
+              if (command.type === "forget") {
+                await setLearning((draft) => { draft.snapshot = forgetWord(unwrap(draft.snapshot), key) })
+                if (predictor.setPersonal(unwrap(learning.snapshot))) ghost?.invalidate()
+              }
+              const labels = { add: "Added to dictionary", forget: "Forgot learned word", ignore: "Suggestions blocked", unignore: "Suggestions allowed" }
+              notify(`${labels[command.type]}: ${command.word}`)
+              return
+            }
             if (command.type === "clear") {
               await clearHistory()
               return
@@ -291,7 +362,7 @@ export default Plugin.define({
               return
             }
             if (command.type === "invalid") {
-              context.ui.toast.show({ title: "Quill", message: "Use /quill, /quill on, /quill off, /quill shell on, /quill shell off, /quill clear, or /quill clear casing", variant: "warning" })
+              context.ui.toast.show({ title: "Quill", message: "Use /quill [on|off], shell or private on|off, stats, clear [shell|casing], or add|forget|ignore|unignore <word>", variant: "warning" })
               return
             }
             const enabled = command.type === "enable" ? command.value : !settings.enabled
