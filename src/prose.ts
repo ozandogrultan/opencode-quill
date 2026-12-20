@@ -22,7 +22,7 @@ export type Grammar = {
   isPrefix(prefix: string): boolean
   mask(text: string): string
   words(text: string, masked?: string): Word[]
-  sequences(text: string): Word[][]
+  sequences(text: string, masked?: string): Word[][]
   wordEnd: RegExp
   boundary: RegExp
 }
@@ -77,6 +77,7 @@ export function maskProse(text: string): string {
     return list ? line : blank(line)
   })
   masked = masked.replace(/\S+/g, (token) => {
+    if (/^[A-Z]?[a-z]+$/.test(token)) return token
     const core = token.replace(/^["“‘([{]+|["”’),;:!?}\]]+$/g, "")
     const bare = core.endsWith(".") ? core.slice(0, -1) : core
     const named = FILE_NAME.test(bare)
@@ -106,8 +107,8 @@ export function wordSequences(text: string, words: readonly Word[]): Word[][] {
   return sequences
 }
 
-export function proseSequences(text: string): Word[][] {
-  return wordSequences(text, proseWords(text))
+export function proseSequences(text: string, masked?: string): Word[][] {
+  return wordSequences(text, proseWords(text, masked))
 }
 
 export const proseGrammar: Grammar = {
@@ -137,11 +138,15 @@ export function leftContext(before: string, words: readonly Word[] = proseWords(
 export type TextRange = readonly [start: number, end: number]
 
 function blankRanges(text: string, ranges: readonly TextRange[]): string {
-  let result = text
-  for (const [start, end] of ranges) {
-    if (end > start) result = result.slice(0, start) + result.slice(start, end).replace(/[^\n]/g, "\0") + result.slice(end)
+  let result = ""
+  let cursor = 0
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const from = Math.max(start, cursor)
+    if (end <= from) continue
+    result += text.slice(cursor, from) + text.slice(from, end).replace(/[^\n]/g, "\0")
+    cursor = end
   }
-  return result
+  return result + text.slice(cursor)
 }
 
 export function completionQuery(draft: string, characterOffset: number, protectedRanges: readonly TextRange[] = [], completeAtLineEnd = false, grammar: Grammar = proseGrammar): CompletionQuery | undefined {

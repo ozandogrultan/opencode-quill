@@ -92,7 +92,45 @@ export default Plugin.define({
     const sessionInfo = (sessionID: string) =>
       context.data.session.get?.(sessionID) ?? context.data.session.list().find((session) => session.id === sessionID)
 
-    const learn = async (sessionID: string, announce = true) => {
+    type Candidate = { id: string; text: string; created?: number }
+    type Item = { sessionID: string; version: number; candidates: Candidate[] }
+    const newBatch = () => ({ active: 1, prose: [] as Item[], shell: [] as Item[] })
+    type Batch = ReturnType<typeof newBatch>
+
+    const commit = async (store: typeof learning, update: typeof setLearning, grammar: Grammar, items: Item[], allowed: () => boolean = () => true) => {
+      if (disposed || !settings.enabled || !allowed() || !items.some((item) => item.candidates.length)) return
+      const snapshot = unwrap(store.snapshot)
+      const seen = new Set(snapshot.seen)
+      const fresh = (prompt: Candidate) => !seen.has(prompt.id) && (snapshot.clearedAt === undefined || (prompt.created !== undefined && prompt.created >= snapshot.clearedAt))
+      const todo = items.filter((item) => item.version === resetVersion && item.candidates.some(fresh))
+      if (!todo.length) return
+      await update((draft) => {
+        if (disposed || !settings.enabled || !allowed()) return
+        const latest = new PersonalModel(unwrap(draft.snapshot), grammar)
+        let changed = false
+        for (const item of todo) {
+          if (item.version !== resetVersion) continue
+          const session = sessionInfo(item.sessionID)
+          if (!session || session.parentID) continue
+          const cutoff = latest.clearedAt
+          const prompts = item.candidates
+            .filter((prompt) => cutoff === undefined || (prompt.created !== undefined && prompt.created >= cutoff))
+            .map(({ id, text }) => ({ id, text }))
+          if (latest.observe(prompts)) changed = true
+        }
+        if (changed) draft.snapshot = latest.snapshot()
+      })
+    }
+
+    const leaveBatch = async (group: Batch) => {
+      if (--group.active > 0) return
+      await Promise.allSettled([
+        commit(learning, setLearning, proseGrammar, group.prose),
+        commit(shellLearning, setShellLearning, shellGrammar, group.shell, shellEnabled),
+      ])
+    }
+
+    const learn = async (sessionID: string, announce = true, batch?: Batch) => {
       if (disposed || !settings.enabled) return
       if (sessionInfo(sessionID)?.parentID) return
       const active = inFlight.get(sessionID)
@@ -111,42 +149,40 @@ export default Plugin.define({
           const version = resetVersion
           const shouldAnnounce = state.announce
           state.announce = false
+          const group = batch
+          batch = undefined
+          if (group) group.active++
           try {
             await Promise.all([context.data.session.sync?.(sessionID), context.data.session.message.sync(sessionID)])
             if (disposed || !settings.enabled) return
             if (sessionInfo(sessionID)?.parentID) return
             if (version !== resetVersion) continue
             const messages = context.data.session.message.list(sessionID)
-            const absorb = async (store: typeof learning, update: typeof setLearning, grammar: Grammar, candidates: { id: string; text: string; created?: number }[]) => {
-              const promptsFor = (clearedAt: number | undefined) => candidates
-                .filter((prompt) => clearedAt === undefined || (prompt.created !== undefined && prompt.created >= clearedAt))
-                .map(({ id, text }) => ({ id, text }))
-              const snapshot = unwrap(store.snapshot)
-              const seen = new Set(snapshot.seen)
-              const prompts = promptsFor(snapshot.clearedAt)
-              if (!prompts.some((prompt) => !seen.has(prompt.id))) return
-              await update((draft) => {
-                if (disposed || !settings.enabled || version !== resetVersion) return
-                const session = sessionInfo(sessionID)
-                if (!session || session.parentID) return
-                const latest = new PersonalModel(unwrap(draft.snapshot), grammar)
-                if (latest.observe(promptsFor(latest.clearedAt))) draft.snapshot = latest.snapshot()
-              })
-            }
-            await absorb(learning, setLearning, proseGrammar, messages
+            const prose = messages
               .filter((message) => message.type === "user")
               .slice(-200)
-              .map((message) => ({ id: `${sessionID}:${message.id}`, text: message.text, created: message.time?.created })))
-            if (shellEnabled()) {
-              await absorb(shellLearning, setShellLearning, shellGrammar, messages
+              .map((message) => ({ id: `${sessionID}:${message.id}`, text: message.text, created: message.time?.created }))
+            const shell = shellEnabled()
+              ? messages
                 .flatMap((message) => message.type === "shell" ? [{ id: `${sessionID}:${message.id}`, text: message.command, created: message.time.created }] : [])
-                .slice(-200))
+                .slice(-200)
+              : []
+            const proseItem = { sessionID, version, candidates: prose }
+            const shellItem = { sessionID, version, candidates: shell }
+            if (group) {
+              group.prose.push(proseItem)
+              group.shell.push(shellItem)
+            } else {
+              await commit(learning, setLearning, proseGrammar, [proseItem])
+              await commit(shellLearning, setShellLearning, shellGrammar, [shellItem], shellEnabled)
             }
           } catch (error) {
             if (shouldAnnounce && !disposed && version === resetVersion && !warned) {
               warned = true
               context.ui.toast.show({ title: "Quill", message: `History learning unavailable (${sessionID}: ${error instanceof Error ? error.message : String(error)}); vocabulary completion is still active.`, variant: "warning" })
             }
+          } finally {
+            if (group) void leaveBatch(group)
           }
         } while (state.pending && !disposed && settings.enabled)
       } finally {
@@ -182,15 +218,13 @@ export default Plugin.define({
         const snapshot = learning.snapshot
         snapshot.seen.length
         snapshot.seen.at(-1)
-        predictor.setPersonal(unwrap(snapshot))
-        ghost?.invalidate()
+        if (predictor.setPersonal(unwrap(snapshot))) ghost?.invalidate()
       })
       createEffect(() => {
         const snapshot = shellLearning.snapshot
         snapshot.seen.length
         snapshot.seen.at(-1)
-        shellPredictor.setPersonal(unwrap(snapshot))
-        ghost?.invalidate()
+        if (shellPredictor.setPersonal(unwrap(snapshot))) ghost?.invalidate()
       })
       createEffect(() => {
         revision()
@@ -207,12 +241,17 @@ export default Plugin.define({
           return
         }
         const route = context.ui.router.current()
-        if (route.type === "session") untrack(() => { void learn(route.sessionID, false) })
-        if (seeded.size >= 8) return
-        for (const session of context.data.session.list().filter((session) => !session.parentID).sort((a, b) => b.time.updated - a.time.updated).slice(0, 8)) {
-          if (seeded.has(session.id)) continue
-          seeded.add(session.id)
-          untrack(() => { void learn(session.id, false) })
+        const group = newBatch()
+        try {
+          if (route.type === "session") untrack(() => { void learn(route.sessionID, false, group) })
+          if (seeded.size >= 8) return
+          for (const session of context.data.session.list().filter((session) => !session.parentID).sort((a, b) => b.time.updated - a.time.updated).slice(0, 8)) {
+            if (seeded.has(session.id)) continue
+            seeded.add(session.id)
+            untrack(() => { void learn(session.id, false, group) })
+          }
+        } finally {
+          void leaveBatch(group)
         }
       })
       return dispose

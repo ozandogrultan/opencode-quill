@@ -3,6 +3,22 @@ import frequencies from "subtlex-word-frequencies"
 import { emptySnapshot, PersonalModel, trim, WordPredictor } from "../src/predictor"
 import { completionQuery, proseGrammar } from "../src/prose"
 
+test("ledger-only updates preserve indexes while counts and casing refresh them", () => {
+  const predictor = new WordPredictor([])
+  const model = new PersonalModel()
+  model.observe([{ id: "1", text: "use GitHub" }, { id: "2", text: "use GitHub" }])
+  const snapshot = model.snapshot()
+  predictor.setPersonal(snapshot)
+  const revision = predictor.modelRevision
+  predictor.setPersonal(structuredClone({ ...snapshot, seen: ["1", "2", "ignored"] }))
+  expect(predictor.modelRevision).toBe(revision)
+  predictor.setPersonal({ ...snapshot, forms: [] })
+  expect(predictor.modelRevision).toBe(revision + 1)
+  snapshot.words[0][1]++
+  predictor.setPersonal({ ...snapshot, forms: [] })
+  expect(predictor.modelRevision).toBe(revision + 2)
+})
+
 test("trim evicts the oldest entry among equal counts and keeps the row order", () => {
   const map = new Map([["old", 1], ["mid", 1], ["hot", 3], ["new", 1]])
   expect(trim(map, 3)).toEqual([["hot", 3], ["mid", 1], ["new", 1]])

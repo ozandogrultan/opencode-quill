@@ -40,7 +40,7 @@ export const shellGrammar: Grammar = {
   isPrefix: (prefix) => PIECE.test(prefix) && prefix.length <= 32,
   mask: maskShell,
   words: shellWords,
-  sequences: (text) => wordSequences(text, shellWords(text)),
+  sequences: (text, masked) => wordSequences(text, shellWords(text, masked)),
   wordEnd: new RegExp(`(?:-{1,2}|${NAME})$`),
   boundary: /[ \t\n|;&(]/,
 }

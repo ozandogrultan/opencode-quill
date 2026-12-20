@@ -3,17 +3,20 @@ import { createStore, produce } from "solid-js/store"
 import { emptySnapshot, PersonalModel, type Snapshot } from "../src/predictor"
 import plugin from "../src/tui"
 
-type Message = { id: string; type: "user"; text: string; time?: { created: number } }
+type Message = { id: string; type: "user"; text: string; time?: { created: number } } | { id: string; type: "shell"; command: string; time: { created: number } }
 type SessionInfo = { id: string; parentID?: string; time: { updated: number } }
 type Layer = { commands?: { id?: string; run?: (input?: string) => unknown }[] }
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
-async function setup(sync: () => Promise<void>, initialMessages: Message[] = [], initialWrite?: Promise<void>, route = "home", sessions: SessionInfo[] = [{ id: "session", time: { updated: 1 } }], initialSnapshot = emptySnapshot(), options: Record<string, unknown> = {}) {
+async function setup(sync: (sessionID: string) => Promise<void>, initialMessages: Message[] = [], initialWrite?: Promise<void>, route = "home", sessions: SessionInfo[] = [{ id: "session", time: { updated: 1 } }], initialSnapshot = emptySnapshot(), options: Record<string, unknown> = {}) {
   let messages = initialMessages
+  const perSession = new Map<string, Message[]>()
+  const writes = { learning: 0, shell: 0 }
   let writeGate = initialWrite
   const [learning, setLearning] = createStore({ snapshot: structuredClone(initialSnapshot) })
+  const [shell, setShell] = createStore({ snapshot: structuredClone(initialSnapshot) })
   const [settings, setSettings] = createStore({ enabled: true })
   const listeners = new Map<string, (event: { data: { sessionID: string } }) => void>()
   const layers: (() => Layer)[] = []
@@ -23,15 +26,18 @@ async function setup(sync: () => Promise<void>, initialMessages: Message[] = [],
     storage: {
       store: (key: string) => key === "settings"
         ? [settings, async (mutate: (draft: { enabled: boolean }) => void) => { setSettings(produce(mutate)) }]
-        : [learning, async (mutate: (draft: { snapshot: Snapshot }) => void) => {
-          if (writeGate) await writeGate
-          setLearning(produce(mutate))
-        }],
+        : key === "shell"
+          ? [shell, async (mutate: (draft: { snapshot: Snapshot }) => void) => { writes.shell++; setShell(produce(mutate)) }]
+          : [learning, async (mutate: (draft: { snapshot: Snapshot }) => void) => {
+            writes.learning++
+            if (writeGate) await writeGate
+            setLearning(produce(mutate))
+          }],
     },
     data: {
       session: {
         list: () => sessions,
-        message: { sync, list: () => messages },
+        message: { sync, list: (id: string) => perSession.get(id) ?? messages },
       },
       on: (name: string, listener: (event: { data: { sessionID: string } }) => void) => {
         listeners.set(name, listener)
@@ -57,7 +63,10 @@ async function setup(sync: () => Promise<void>, initialMessages: Message[] = [],
   return {
     stop,
     learning,
+    shell,
+    writes,
     toast,
+    setSessionMessages: (id: string, value: Message[]) => { perSession.set(id, value) },
     setMessages: (value: Message[]) => { messages = value },
     setWriteGate: (value: Promise<void> | undefined) => { writeGate = value },
     emit: (name: string, sessionID = "session") => { listeners.get(name)?.({ data: { sessionID } }) },
@@ -316,4 +325,87 @@ test("turning quill off and on backfills recent sessions again", async () => {
   await fixture.run("quill.toggle", "on")
   await settle()
   expect(fixture.learning.snapshot.seen).toEqual(["session:later"])
+})
+
+const startupSessions = ["a", "b", "c"].map((id, index) => ({ id, time: { updated: 10 - index } }))
+const promptFor = (id: string) => [{ id: "m", type: "user" as const, text: `please run tests for ${id}` }]
+
+test("startup writes prose and shell commands once to separate stores", async () => {
+  const fixture = await setup(async () => {}, [
+    { id: "p", type: "user", text: "please review" },
+    { id: "s", type: "shell", command: "git status", time: { created: 1 } },
+  ], undefined, "home", startupSessions)
+  await settle()
+  expect(fixture.writes).toEqual({ learning: 1, shell: 1 })
+  expect(fixture.learning.snapshot.words).toEqual([["please", 3], ["review", 3]])
+  expect(fixture.shell.snapshot.words).toEqual([["git", 3], ["status", 3]])
+})
+
+test("concurrent startup backfills persist once even when syncs resolve across ticks", async () => {
+  const gates = new Map(startupSessions.map(({ id }) => [id, Promise.withResolvers<void>()]))
+  const observe = spyOn(PersonalModel.prototype, "observe")
+  try {
+    const fixture = await setup((id) => gates.get(id)!.promise, [], undefined, "home", startupSessions)
+    for (const { id } of startupSessions) fixture.setSessionMessages(id, promptFor(id))
+    gates.get("a")!.resolve()
+    await settle()
+    gates.get("b")!.resolve()
+    await settle()
+    expect(fixture.writes.learning).toBe(0)
+    expect(fixture.learning.snapshot.seen).toEqual([])
+    gates.get("c")!.resolve()
+    await settle()
+    expect(fixture.writes.learning).toBe(1)
+    expect(fixture.writes.shell).toBe(0)
+    expect(fixture.learning.snapshot.seen.toSorted()).toEqual(["a:m", "b:m", "c:m"])
+    expect(observe).toHaveBeenCalledTimes(3)
+  } finally {
+    observe.mockRestore()
+  }
+})
+
+test("a failing startup sync does not cancel the others and stays silent", async () => {
+  const gate = Promise.withResolvers<void>()
+  const fixture = await setup(async (id) => { await gate.promise; if (id === "b") throw new Error("unavailable") }, [], undefined, "home", startupSessions)
+  for (const { id } of startupSessions) fixture.setSessionMessages(id, promptFor(id))
+  gate.resolve()
+  await settle()
+  expect(fixture.writes.learning).toBe(1)
+  expect(fixture.learning.snapshot.seen.toSorted()).toEqual(["a:m", "c:m"])
+  expect(fixture.toast).not.toHaveBeenCalled()
+})
+
+test("a live event commits promptly while startup backfills are still pending", async () => {
+  const gate = Promise.withResolvers<void>()
+  const sessions = [...startupSessions]
+  const fixture = await setup((id) => id === "d" ? Promise.resolve() : gate.promise, [], undefined, "home", sessions)
+  sessions.push({ id: "d", time: { updated: 0 } })
+  for (const id of ["a", "b", "c", "d"]) fixture.setSessionMessages(id, promptFor(id))
+  fixture.emit("session.inbox.delivered", "d")
+  await settle()
+  expect(fixture.writes.learning).toBe(1)
+  expect(fixture.learning.snapshot.seen).toEqual(["d:m"])
+  gate.resolve()
+  await settle()
+  expect(fixture.writes.learning).toBe(2)
+  expect(fixture.learning.snapshot.seen.toSorted()).toEqual(["a:m", "b:m", "c:m", "d:m"])
+})
+
+test("a live prompt on a synced session persists before a delayed sibling resolves", async () => {
+  const slow = Promise.withResolvers<void>()
+  const fast = Promise.withResolvers<void>()
+  const fixture = await setup((id) => id === "c" ? slow.promise : fast.promise, [], undefined, "home", startupSessions)
+  for (const { id } of startupSessions) fixture.setSessionMessages(id, promptFor(id))
+  fast.resolve()
+  await settle()
+  expect(fixture.writes.learning).toBe(0)
+  fixture.setSessionMessages("a", [...promptFor("a"), { id: "n", type: "user", text: "please run tests again" }])
+  fixture.emit("session.inbox.delivered", "a")
+  await settle()
+  expect(fixture.writes.learning).toBe(1)
+  expect(fixture.learning.snapshot.seen).toEqual(["a:m", "a:n"])
+  slow.resolve()
+  await settle()
+  expect(fixture.writes.learning).toBe(2)
+  expect(fixture.learning.snapshot.seen.toSorted()).toEqual(["a:m", "a:n", "b:m", "c:m"])
 })

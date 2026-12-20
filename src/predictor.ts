@@ -49,6 +49,7 @@ function restore(rows: [string, number][], limit: number, grammar: Grammar, part
 const byCount = (a: [string, number], b: [string, number]) => b[1] - a[1]
 
 export function trim(map: Map<string, number>, limit: number): [string, number][] {
+  if (map.size <= limit) return [...map].sort(byCount)
   return [...map].reverse().sort(byCount).slice(0, limit).reverse().sort(byCount)
 }
 
@@ -82,8 +83,8 @@ export class PersonalModel {
       this.seen.add(prompt.id)
       changed = true
       if (prompt.text.length > 4000 || prompt.text.split("\n").length > 12) continue
-      const masked = this.grammar.prose ? this.grammar.mask(prompt.text) : prompt.text
-      for (const sequence of this.grammar.sequences(prompt.text)) {
+      const masked = this.grammar.mask(prompt.text)
+      for (const sequence of this.grammar.sequences(prompt.text, masked)) {
         const words = sequence.map((word) => word.text)
         for (let index = 0; index < words.length; index++) {
           const { start, end } = sequence[index]
@@ -208,6 +209,16 @@ function applyCase(source: string, word: string): string {
   return word === "i" || word.startsWith("i'") ? `I${word.slice(1)}` : word
 }
 
+function sameRows(map: Map<string, number>, rows: [string, number][]): boolean {
+  if (map.size !== rows.length) return false
+  let i = 0
+  for (const [key, count] of map) {
+    if (rows[i][0] !== key || rows[i][1] !== count) return false
+    i++
+  }
+  return true
+}
+
 export class WordPredictor {
   private revision = 0
 
@@ -235,9 +246,12 @@ export class WordPredictor {
     this.setPersonal(emptySnapshot())
   }
 
-  setPersonal(snapshot: Snapshot): void {
+  setPersonal(snapshot: Snapshot): boolean {
+    if (this.revision && sameRows(this.personal.words, snapshot.words) &&
+      sameRows(this.personal.bigrams, snapshot.bigrams) && sameRows(this.personal.trigrams, snapshot.trigrams) &&
+      sameRows(this.personal.forms, snapshot.forms ?? [])) return false
     this.revision++
-    this.personal = new PersonalModel(snapshot, this.grammar)
+    this.personal = new PersonalModel({ ...snapshot, seen: [] }, this.grammar)
     this.personalTotal = [...this.personal.words.values()].reduce((sum, count) => sum + count, 0)
     this.bigramTotals = totals(this.personal.bigrams)
     this.trigramTotals = totals(this.personal.trigrams)
@@ -273,6 +287,7 @@ export class WordPredictor {
       if ((forms.get(word)?.[1] ?? 0) < count) forms.set(word, [form, count])
     }
     this.forms = new Map([...forms].filter(([word, [, count]]) => count * 2 > (counts.get(word) ?? 0)).map(([word, [form]]) => [word, form]))
+    return true
   }
 
   private *nearbyWords(prefix: string, wholeWord = false): IterableIterator<string> {

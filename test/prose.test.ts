@@ -54,6 +54,14 @@ test("line-end queries mask the full draft before slicing around code and protec
   expect(completionQuery("[Image 1] \nlater", 10, [[0, 9]], true)).toBeUndefined()
 })
 
+test("overlapping and unordered attachment ranges preserve line and Unicode offsets", () => {
+  const text = "read 🐦 first\nsecond then comp"
+  const ranges = [[14, 20], [7, 16], [5, 10], [6, 8]] as const
+  const query = completionQuery(text, text.length, ranges)!
+  expect(query.words?.map(({ text, start }) => [text, start])).toEqual([["read", 0], ["then", 21]])
+  expect(query.prefix).toBe("comp")
+})
+
 test("protected ranges are masked out of words and break left context", () => {
   const text = "fix Image [Image 1] comp"
   const query = completionQuery(text, text.length, [[10, 19]])!
