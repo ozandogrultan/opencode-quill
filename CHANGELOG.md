@@ -4,6 +4,13 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.10.11] - 2026-12-20
+
+### Changed
+
+- **composer:** Reuse cursor offsets and scan attachment marks once per redraw
+- **learning:** Batch startup writes and skip unchanged prediction indexes
+
 ## [0.10.10] - 2026-12-20
 
 ### Fixed
@@ -267,6 +274,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.10.11]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.7...v0.10.8
