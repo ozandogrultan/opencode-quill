@@ -49,7 +49,8 @@
     "typecheck": "tsc --noEmit",
     "lint:sh": "for script in install.sh tests/*.sh scripts/*.sh; do bash -n \"$script\" || exit; done",
     "prepublishOnly": "bun run test && bun run typecheck",
-    "eval": "bun scripts/eval.ts"
+    "eval": "bun scripts/eval.ts",
+    "bench": "bun --preload @opentui/solid/preload scripts/bench.ts"
   },
   "dependencies": {
     "@opentui/core": "^0.9.7",

@@ -375,7 +375,13 @@ bun install
 bun run test        # Unit tests and changelog checks
 bun run typecheck   # Type verification (tsc --noEmit)
 bun run lint:sh     # Syntax verification on shell scripts
+bun run bench       # Synthetic performance benchmarks, no personal history
 ```
+
+The benchmark reports median and 95th-percentile times for startup, learning,
+serialization, indexing, prediction and redraws. Startup uses eight simulated
+sessions and in-memory storage. Redraws use the OpenTUI test renderer.
+Compare repeated runs on the same machine with the same Bun version.
 
 ## More OpenCode plugins
 
