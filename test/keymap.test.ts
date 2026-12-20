@@ -33,7 +33,7 @@ test("commands fall through without an eligible suggestion", () => {
 })
 
 test("option parsing preserves host syntax and rejects invalid input", () => {
-  expect(resolveOptions({})).toEqual({ enabled: true, completeAtLineEnd: false, completeShell: true, minSuggestedWordLength: 0, acceptKeys: ["tab", "right"], dismissKeys: ["escape"], cycleNextKeys: [], cyclePreviousKeys: [], summonKeys: [], warnings: [] })
+  expect(resolveOptions({})).toEqual({ enabled: true, completeAtLineEnd: false, completeShell: true, correctCasing: true, correctTypos: true, dictionary: [], minSuggestedWordLength: 0, acceptKeys: ["tab", "right"], dismissKeys: ["escape"], cycleNextKeys: [], cyclePreviousKeys: [], summonKeys: [], warnings: [] })
   expect(resolveOptions({ completeAtLineEnd: true }).completeAtLineEnd).toBe(true)
   expect(resolveOptions({ acceptKeys: [" ctrl+y ", "ctrl+y"] }).acceptKeys).toEqual(["ctrl+y"])
   for (const input of [{ enabled: "yes" }, { completeAtLineEnd: "yes" }, { completeAtLineEnd: 1 }, { acceptKeys: false }, { acceptKeys: [""] }, { dismissKeys: [1] }, { cycleNextKeys: "tab" }, { cyclePreviousKeys: [null] }]) {
@@ -152,4 +152,32 @@ test("keys bound to the picker arrows are dropped with a warning", () => {
     cycleNextKeys: [],
     warnings: ["down in cycleNextKeys ignored: already bound to the picker", "Up in summonKeys ignored: already bound to the picker"],
   })
+})
+
+test("correction and dictionary options default on and validate", () => {
+  expect(resolveOptions({})).toMatchObject({ correctCasing: true, correctTypos: true, dictionary: [] })
+  expect(resolveOptions({ correctCasing: false, correctTypos: false })).toMatchObject({ correctCasing: false, correctTypos: false })
+  for (const input of [{ correctCasing: "no" }, { correctTypos: 0 }, { correctCasing: null }]) expect(() => resolveOptions(input)).toThrow()
+})
+
+test("dictionary words keep casing, normalize and deduplicate case-insensitively", () => {
+  expect(resolveOptions({ dictionary: ["Kubernetes", "kubernetes", "don’t", "DON'T", "cafe\u0301", "café", "OpenCode"] }).dictionary).toEqual(["Kubernetes", "don't", "caf\u00e9", "OpenCode"])
+  for (const dictionary of ["word", [1], [""], ["two words"], ["a/b"], ["/etc"], ["~/x"], ["a\\b"], ["x".repeat(33)], ["1234"]]) expect(() => resolveOptions({ dictionary })).toThrow()
+})
+
+test("parses private, shell clear, stats and word commands preserving argument case", () => {
+  expect(parseQuillCommand("private on")).toEqual({ type: "private", value: true })
+  expect(parseQuillCommand("PRIVATE Off")).toEqual({ type: "private", value: false })
+  expect(parseQuillCommand("private")).toEqual({ type: "invalid" })
+  expect(parseQuillCommand("clear shell")).toEqual({ type: "clearShell" })
+  expect(parseQuillCommand("Reset SHELL")).toEqual({ type: "clearShell" })
+  expect(parseQuillCommand("stats")).toEqual({ type: "stats" })
+  expect(parseQuillCommand("stats now")).toEqual({ type: "invalid" })
+  expect(parseQuillCommand("add Kubernetes")).toEqual({ type: "add", word: "Kubernetes" })
+  expect(parseQuillCommand("ADD  OpenCode ")).toEqual({ type: "add", word: "OpenCode" })
+  expect(parseQuillCommand("forget Foo")).toEqual({ type: "forget", word: "Foo" })
+  expect(parseQuillCommand("Ignore Bar")).toEqual({ type: "ignore", word: "Bar" })
+  expect(parseQuillCommand("unignore Bar")).toEqual({ type: "unignore", word: "Bar" })
+  expect(parseQuillCommand("add don’t")).toEqual({ type: "add", word: "don't" })
+  for (const input of ["add", "add two words", "add a/b", "add /etc", "add 123", "forget", "ignore x/y", "unignore"]) expect(parseQuillCommand(input)).toEqual({ type: "invalid" })
 })

@@ -46,6 +46,20 @@ function restore(rows: [string, number][], limit: number, grammar: Grammar, part
   }))
 }
 
+export function forgetWord(snapshot: Snapshot, word: string): Snapshot {
+  const target = proseGrammar.normalize(word)
+  const keep = ([key]: [string, number]) => !key.split("\0").includes(target)
+  const copy = (rows: [string, number][]): [string, number][] => rows.map(([key, count]) => [key, count])
+  return {
+    ...snapshot,
+    words: copy(snapshot.words.filter(keep)),
+    bigrams: copy(snapshot.bigrams.filter(keep)),
+    trigrams: copy(snapshot.trigrams.filter(keep)),
+    ...(snapshot.forms ? { forms: copy(snapshot.forms.filter(([form]) => proseGrammar.normalize(form) !== target)) } : {}),
+    seen: [...snapshot.seen],
+  }
+}
+
 const byCount = (a: [string, number], b: [string, number]) => b[1] - a[1]
 
 export function trim(map: Map<string, number>, limit: number): [string, number][] {
@@ -234,8 +248,20 @@ export class WordPredictor {
   private known = new Set<string>()
   private followers = new Map<string, string[]>()
   private forms = new Map<string, string>()
+  private manual = new Map<string, string>()
+  private ignored = new Set<string>()
+  private manualBase = 0
+  private readonly correctTypos: boolean
+  private readonly correctCasing: boolean
 
-  constructor(prior: readonly Frequency[], readonly grammar: Grammar = proseGrammar, private readonly minSuggestedWordLength = 0) {
+  constructor(
+    prior: readonly Frequency[],
+    readonly grammar: Grammar = proseGrammar,
+    private readonly minSuggestedWordLength = 0,
+    options: { correctTypos?: boolean; correctCasing?: boolean } = {},
+  ) {
+    this.correctTypos = options.correctTypos !== false
+    this.correctCasing = options.correctCasing !== false
     for (const { word, count } of prior) {
       const key = grammar.normalize(word)
       if (!grammar.isWord(key) || !Number.isFinite(count) || count <= 0) continue
@@ -255,6 +281,35 @@ export class WordPredictor {
     this.personalTotal = [...this.personal.words.values()].reduce((sum, count) => sum + count, 0)
     this.bigramTotals = totals(this.personal.bigrams)
     this.trigramTotals = totals(this.personal.trigrams)
+    this.index()
+    return true
+  }
+
+  setVocabulary(dictionary: readonly string[], ignored: readonly string[]): boolean {
+    if (!this.grammar.prose) return false
+    const skip = new Set<string>()
+    for (const entry of ignored) {
+      const key = this.grammar.normalize(entry.trim())
+      if (this.grammar.isWord(key)) skip.add(key)
+    }
+    const manual = new Map<string, string>()
+    for (const entry of dictionary) {
+      const form = entry.trim().normalize("NFC").replaceAll("’", "'")
+      const key = this.grammar.normalize(form)
+      if (this.grammar.isWord(key) && !skip.has(key) && !manual.has(key)) manual.set(key, form)
+    }
+    const before = [...this.manual]
+    const same = skip.size === this.ignored.size && [...skip].every((word) => this.ignored.has(word)) &&
+      manual.size === before.length && [...manual].every(([word, form], index) => before[index][0] === word && before[index][1] === form)
+    if (same) return false
+    this.revision++
+    this.ignored = skip
+    this.manual = manual
+    this.index()
+    return true
+  }
+
+  private index(): void {
     const counts = this.personal.words
     const learned = [...counts].filter(([, count]) => count >= 2).map(([word]) => word).sort()
     const fragments = new Set<string>()
@@ -268,8 +323,10 @@ export class WordPredictor {
         }
       }
     }
-    this.vocabulary = [...new Set([...this.prior.keys(), ...learned.filter((word) => !fragments.has(word))])].sort()
+    this.vocabulary = [...new Set([...this.prior.keys(), ...learned.filter((word) => !fragments.has(word)), ...this.manual.keys()])]
+      .filter((word) => !this.ignored.has(word)).sort()
     this.known = new Set(this.vocabulary)
+    this.manualBase = this.manual.size ? 1 / (this.prior.size || this.manual.size) : 0
     this.followers = new Map()
     for (const map of [this.personal.bigrams, this.personal.trigrams]) {
       for (const [key, count] of map) {
@@ -287,7 +344,7 @@ export class WordPredictor {
       if ((forms.get(word)?.[1] ?? 0) < count) forms.set(word, [form, count])
     }
     this.forms = new Map([...forms].filter(([word, [, count]]) => count * 2 > (counts.get(word) ?? 0)).map(([word, [form]]) => [word, form]))
-    return true
+    for (const [word, form] of this.manual) this.forms.set(word, form)
   }
 
   private *nearbyWords(prefix: string, wholeWord = false): IterableIterator<string> {
@@ -313,6 +370,7 @@ export class WordPredictor {
     const ratio = this.personalTotal / (this.personalTotal + 100)
     const weight = this.priorTotal ? (typo ? Math.min(0.7, ratio) : ratio) : 1
     let score = weight * personal + (1 - weight) * prior
+    if (this.manualBase && this.manual.has(word)) score = Math.max(score, this.manualBase)
     const previous = context.at(-1)
     const bigram = previous && this.bigramTotals.get(previous)
     if (bigram) {
@@ -330,10 +388,10 @@ export class WordPredictor {
   }
 
   private resolveContext(raw: readonly string[], local: ReadonlyMap<string, number>): string[] {
-    if (!this.grammar.prose) return [...raw]
+    if (!this.grammar.prose || !this.correctTypos) return [...raw]
     const resolved: string[] = []
     for (const word of raw) {
-      if (this.prior.has(word) || (this.personal.words.get(word) ?? 0) >= 2 || (local.get(word) ?? 0) >= 2 || word.length < 3) {
+      if (this.manual.has(word) || this.prior.has(word) || (this.personal.words.get(word) ?? 0) >= 2 || (local.get(word) ?? 0) >= 2 || word.length < 3) {
         resolved.push(word)
         continue
       }
@@ -367,7 +425,7 @@ export class WordPredictor {
     const prefixLength = [...prefix].length
     const words = query.words ?? (this.grammar.prose ? proseWords(query.before) : [])
     const local = new Map<string, number>()
-    for (const word of words) increment(local, word.text)
+    for (const word of words) if (!this.ignored.has(word.text)) increment(local, word.text)
     const rawContext = leftContext(query.before, words)
     const context = this.resolveContext(rawContext, local)
     const previous = context.at(-1)
@@ -377,12 +435,12 @@ export class WordPredictor {
     if (!query.next && prefixLength < 2 && evidence < 2) return []
     const typedPrevious = rawContext.at(-1)
     let contraction: Prediction | undefined
-    if (allowContractionReplacement && this.grammar.prose && !query.next && prefixLength >= 3 && typedPrevious && /^[a-z]+$/.test(prefix)) {
+    if (allowContractionReplacement && this.correctTypos && this.grammar.prose && !query.next && prefixLength >= 3 && typedPrevious && /^[a-z]+$/.test(prefix)) {
       const ending = /n(t)$|(d|ll|re|ve)$/.exec(prefix)
       if (ending && prefixLength + 1 >= this.minSuggestedWordLength) {
         const apostrophe = prefix.length - (ending[1] ?? ending[2]).length
         const word = `${prefix.slice(0, apostrophe)}'${prefix.slice(apostrophe)}`
-        const count = this.personal.bigrams.get(`${typedPrevious}\0${word}`) ?? 0
+        const count = this.ignored.has(word) ? 0 : this.personal.bigrams.get(`${typedPrevious}\0${word}`) ?? 0
         const total = this.bigramTotals.get(typedPrevious)?.total ?? 0
         if (count >= 2 && count > total / 2) {
           contraction = { word, suffix: applyCase(query.prefix, this.forms.get(word) ?? word), confidence: count / total, replace: query.prefix.length }
@@ -442,10 +500,11 @@ export class WordPredictor {
           if (!predictions.length) return []
           continue
         }
-        const form = this.forms.get(best) ?? best
+        const form = this.correctCasing ? this.forms.get(best) ?? best : this.manual.get(best) ?? best
         const shouting = this.grammar.prose && query.prefix.length > 1 && query.prefix === query.prefix.toUpperCase()
-        if (bestWeight < 1 || (!query.next && best.startsWith("i'") && query.prefix[0] === "i") ||
-          (!query.next && ((!shouting && form !== best && !form.startsWith(query.prefix)) || form.length !== best.length))) {
+        const rewrite = this.correctCasing && !query.next && best.startsWith("i'") && query.prefix[0] === "i"
+        const caseOnly = this.correctCasing && !query.next && !shouting && form !== best && !form.startsWith(query.prefix)
+        if (bestWeight < 1 || rewrite || (!query.next && (caseOnly || form.length !== best.length))) {
           predictions.push({ suffix: applyCase(query.prefix, form), word: best, confidence, replace: query.prefix.length })
         } else if (query.next) {
           predictions.push({ suffix: this.grammar.prose ? applyCase("", form) : form, word: best, confidence })
@@ -457,7 +516,7 @@ export class WordPredictor {
       return predictions.slice(0, maximum)
     }
     const completion = suggest()
-    if (completion.length || query.next || prefixLength < 3 || slash || prefix.endsWith("'") || candidates.has(prefix) || !this.grammar.prose) return lead(completion)
+    if (completion.length || query.next || prefixLength < 3 || slash || prefix.endsWith("'") || candidates.has(prefix) || !this.grammar.prose || !this.correctTypos) return lead(completion)
     const protectEnding = this.known.has([...prefix].slice(0, -1).join(""))
     for (const word of this.nearbyWords(prefix)) {
       if (candidates.has(word)) continue

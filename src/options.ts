@@ -1,4 +1,6 @@
-export type Options = { enabled: boolean; completeAtLineEnd: boolean; completeShell: boolean; minSuggestedWordLength: number; acceptKeys: string[]; dismissKeys: string[]; cycleNextKeys: string[]; cyclePreviousKeys: string[]; summonKeys: string[]; warnings: string[] }
+import { isWord } from "./prose"
+
+export type Options = { enabled: boolean; completeAtLineEnd: boolean; completeShell: boolean; correctCasing: boolean; correctTypos: boolean; dictionary: string[]; minSuggestedWordLength: number; acceptKeys: string[]; dismissKeys: string[]; cycleNextKeys: string[]; cyclePreviousKeys: string[]; summonKeys: string[]; warnings: string[] }
 
 function keys(value: unknown, fallback: string[], name: string): string[] {
   if (value === undefined) return fallback
@@ -9,10 +11,33 @@ function keys(value: unknown, fallback: string[], name: string): string[] {
   return value.map((key: string) => key.trim()).filter((key) => !seen.has(key.toLowerCase()) && seen.add(key.toLowerCase()))
 }
 
+function cleanWord(word: string): string | undefined {
+  const text = word.normalize("NFC").replaceAll("’", "'")
+  return isWord(text) && !/[\\/\s]/u.test(text) ? text : undefined
+}
+
+function dictionary(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) throw new Error("Quill dictionary must be an array of words")
+  const seen = new Set<string>()
+  const words: string[] = []
+  for (const entry of value) {
+    const word = typeof entry === "string" ? cleanWord(entry.trim()) : undefined
+    if (!word) throw new Error("Quill dictionary must contain only single words without paths or slashes")
+    if (seen.has(word.toLowerCase())) continue
+    seen.add(word.toLowerCase())
+    words.push(word)
+  }
+  return words
+}
+
 export function resolveOptions(input: Readonly<Record<string, unknown>>): Options {
   if (input.enabled !== undefined && typeof input.enabled !== "boolean") throw new Error("Quill enabled must be a boolean")
   if (input.completeAtLineEnd !== undefined && typeof input.completeAtLineEnd !== "boolean") throw new Error("Quill completeAtLineEnd must be a boolean")
   if (input.completeShell !== undefined && typeof input.completeShell !== "boolean") throw new Error("Quill completeShell must be a boolean")
+  if (input.correctCasing !== undefined && typeof input.correctCasing !== "boolean") throw new Error("Quill correctCasing must be a boolean")
+  if (input.correctTypos !== undefined && typeof input.correctTypos !== "boolean") throw new Error("Quill correctTypos must be a boolean")
+  const words = dictionary(input.dictionary)
   if (input.minSuggestedWordLength !== undefined && (typeof input.minSuggestedWordLength !== "number" || !Number.isInteger(input.minSuggestedWordLength) || input.minSuggestedWordLength < 0)) throw new Error("Quill minSuggestedWordLength must be a non-negative integer")
   const defaults = { acceptKeys: ["tab", "right"], dismissKeys: ["escape"], cycleNextKeys: [], cyclePreviousKeys: [], summonKeys: [] } as Record<string, string[]>
   const warnings: string[] = []
@@ -45,6 +70,9 @@ export function resolveOptions(input: Readonly<Record<string, unknown>>): Option
     enabled: input.enabled !== false,
     completeAtLineEnd: input.completeAtLineEnd === true,
     completeShell: input.completeShell !== false,
+    correctCasing: input.correctCasing !== false,
+    correctTypos: input.correctTypos !== false,
+    dictionary: words,
     minSuggestedWordLength: input.minSuggestedWordLength ?? 0,
     acceptKeys: bindings.acceptKeys,
     dismissKeys: bindings.dismissKeys,
@@ -61,6 +89,13 @@ export type QuillCommand =
   | { type: "clear" }
   | { type: "shell"; value: boolean }
   | { type: "casing" }
+  | { type: "private"; value: boolean }
+  | { type: "clearShell" }
+  | { type: "stats" }
+  | { type: "add"; word: string }
+  | { type: "forget"; word: string }
+  | { type: "ignore"; word: string }
+  | { type: "unignore"; word: string }
   | { type: "invalid" }
 
 export function parseQuillCommand(input: string | undefined): QuillCommand {
@@ -72,5 +107,15 @@ export function parseQuillCommand(input: string | undefined): QuillCommand {
   if (raw === "off") return { type: "enable", value: false }
   if (raw === "shell on") return { type: "shell", value: true }
   if (raw === "shell off") return { type: "shell", value: false }
+  if (raw === "clear shell" || raw === "reset shell") return { type: "clearShell" }
+  if (raw === "private on") return { type: "private", value: true }
+  if (raw === "private off") return { type: "private", value: false }
+  if (raw === "stats") return { type: "stats" }
+  const parts = (input ?? "").trim().split(/\s+/)
+  if (parts.length === 2) {
+    const verb = parts[0].toLowerCase()
+    const word = cleanWord(parts[1])
+    if (word && (verb === "add" || verb === "forget" || verb === "ignore" || verb === "unignore")) return { type: verb, word }
+  }
   return { type: "invalid" }
 }

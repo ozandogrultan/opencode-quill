@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import frequencies from "subtlex-word-frequencies"
-import { emptySnapshot, PersonalModel, trim, WordPredictor } from "../src/predictor"
+import { emptySnapshot, forgetWord, PersonalModel, trim, WordPredictor } from "../src/predictor"
 import { completionQuery, proseGrammar } from "../src/prose"
 
 test("ledger-only updates preserve indexes while counts and casing refresh them", () => {
@@ -947,4 +947,93 @@ test("every learned message ID is retained beyond ten thousand, including ignore
   const again = new PersonalModel(JSON.parse(JSON.stringify(snapshot)))
   expect(again.observe(prompts)).toBe(false)
   expect(again.snapshot()).toEqual(snapshot)
+})
+
+test("manual words are suggested without training, keep their casing and never enter learned counts", () => {
+  const predictor = new WordPredictor([{ word: "kubernetes", count: 1 }, { word: "karma", count: 1000 }])
+  const model = new PersonalModel()
+  const snapshot = model.snapshot()
+  predictor.setPersonal(snapshot)
+  const revision = predictor.modelRevision
+  expect(predictor.setVocabulary(["Zorblax", "zorblax", "NASA"], [])).toBe(true)
+  expect(predictor.modelRevision).toBe(revision + 1)
+  expect(predictor.setVocabulary(["Zorblax", "NASA"], [])).toBe(false)
+  expect(predictor.modelRevision).toBe(revision + 1)
+  expect(complete(predictor, "please zor")).toMatchObject({ word: "zorblax", suffix: "Zorblax", replace: 3 })
+  expect(complete(predictor, "please Zor")).toMatchObject({ word: "zorblax", suffix: "blax" })
+  expect(complete(predictor, "please na")).toMatchObject({ word: "nasa", suffix: "NASA", replace: 2 })
+  expect(snapshot.words).toEqual([])
+  expect(predictor.setVocabulary([], [])).toBe(true)
+  expect(complete(predictor, "please zor")).toBeUndefined()
+})
+
+test("ignored words vanish from completion, cycling, summon, typos, draft words and next words", () => {
+  const model = new PersonalModel()
+  model.observe([1, 2, 3].map((id) => ({ id: String(id), text: "please run tests" })))
+  const predictor = new WordPredictor([{ word: "tests", count: 5 }, { word: "testing", count: 4 }, { word: "complete", count: 9 }])
+  predictor.setPersonal(model.snapshot())
+  expect(complete(predictor, "please run ")).toMatchObject({ word: "tests" })
+  expect(predictor.setVocabulary([], ["Tests", "complete"])).toBe(true)
+  expect(predictor.setVocabulary([], ["complete", "tests"])).toBe(false)
+  expect(complete(predictor, "please run ")).toBeUndefined()
+  const query = completionQuery("please tes", 10)!
+  expect(predictor.candidates(query, 5, true).map(({ word }) => word)).not.toContain("tests")
+  expect(complete(predictor, "please tesst")?.word).not.toBe("tests")
+  expect(complete(predictor, "please cmplete")).toBeUndefined()
+  const typo = "complete complete cmplete"
+  expect(predictor.candidates(completionQuery(typo, typo.length)!, 5, true)).toEqual([])
+  const draft = new WordPredictor([])
+  draft.setVocabulary([], ["blorp"])
+  expect(complete(draft, "blorp blorp blo")).toBeUndefined()
+  expect(draft.candidates(completionQuery("blorp blorp blo", 15)!, 5, true)).toEqual([])
+})
+
+test("correctTypos false disables typo, context and apostrophe repairs", () => {
+  const model = new PersonalModel()
+  const texts = ["please run tests", "please run tests", "they don't know", "they don't know"]
+  model.observe(texts.map((text, index) => ({ id: String(index), text })))
+  const prior = [{ word: "complete", count: 10 }, { word: "run", count: 1 }, { word: "tests", count: 1 }]
+  const on = new WordPredictor(prior)
+  const off = new WordPredictor(prior, proseGrammar, 0, { correctTypos: false })
+  on.setPersonal(model.snapshot())
+  off.setPersonal(model.snapshot())
+  expect(complete(on, "please cmplete")).toMatchObject({ word: "complete", replace: 7 })
+  expect(complete(off, "please cmplete")).toBeUndefined()
+  expect(complete(on, "please rnu ")).toMatchObject({ word: "tests" })
+  expect(complete(off, "please rnu ")).toBeUndefined()
+  expect(complete(on, "they dont")).toMatchObject({ word: "don't", replace: 4 })
+  expect(complete(off, "they dont")?.replace).toBeUndefined()
+  expect(complete(off, "please comp")).toMatchObject({ word: "complete", suffix: "lete" })
+})
+
+test("correctCasing false keeps typed casing without case-only rewrites", () => {
+  const model = new PersonalModel()
+  model.observe([1, 2, 3].map((id) => ({ id: String(id), text: "ask Ozan and I'd go" })))
+  const prior = [{ word: "ozan", count: 1 }, { word: "i'd", count: 1 }]
+  const on = new WordPredictor(prior)
+  const off = new WordPredictor(prior, proseGrammar, 0, { correctCasing: false })
+  on.setPersonal(model.snapshot())
+  off.setPersonal(model.snapshot())
+  expect(complete(on, "ask oz")).toMatchObject({ word: "ozan", suffix: "Ozan", replace: 2 })
+  expect(complete(off, "ask oz")).toMatchObject({ word: "ozan", suffix: "an" })
+  expect(complete(off, "ask Oz")).toMatchObject({ suffix: "an" })
+  expect(complete(on, "and i'")).toMatchObject({ word: "i'd", replace: 2 })
+  expect(complete(off, "and i'")?.replace).toBeUndefined()
+})
+
+test("forgetWord removes a word, its contexts and forms without mutating the input", () => {
+  const model = new PersonalModel()
+  model.observe([1, 2, 3].map((id) => ({ id: String(id), text: "use GitHub today please" })))
+  const snapshot = { ...model.snapshot(), clearedAt: 7 }
+  const before = structuredClone(snapshot)
+  const result = forgetWord(snapshot, "GITHUB")
+  expect(snapshot).toEqual(before)
+  expect(result.words.map(([w]) => w)).toEqual(expect.not.arrayContaining(["github"]))
+  expect(result.words.map(([w]) => w)).toContain("use")
+  expect([...result.bigrams, ...result.trigrams].some(([key]) => key.split("\0").includes("github"))).toBe(false)
+  expect(result.bigrams.map(([k]) => k)).toContain("today\0please")
+  expect(result.forms).toEqual([])
+  expect(result.seen).toEqual(snapshot.seen)
+  expect(result.clearedAt).toBe(7)
+  expect(forgetWord(emptySnapshot(), "x")).toEqual(emptySnapshot())
 })
