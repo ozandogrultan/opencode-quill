@@ -4,6 +4,14 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-20
+
+### Added
+
+- **commands:** Add private mode, shell history clearing, word management and stats
+- **prose:** Add a personal dictionary, ignored words and independent correction controls
+- **stats:** Count suggestions, acceptances and estimated keystrokes saved locally
+
 ## [0.10.11] - 2026-12-20
 
 ### Changed
@@ -274,6 +282,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.11.0]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.11...v0.11.0
 [0.10.11]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.8...v0.10.9
