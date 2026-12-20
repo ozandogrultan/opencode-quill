@@ -58,6 +58,25 @@ test("commands that look like they carry secrets are never learned or completed"
   expect(words("mysql -P3306 db")).toEqual(["mysql", "-P3306", "db"])
 })
 
+test("positional credentials never reach the shell vocabulary or open a completion", () => {
+  for (const prefix of [
+    "redis-cli AUTH ", "redis-cli -h localhost auth default ", "valkey-cli Auth ",
+    "redis-cli CONFIG SET requirepass ", "redis-cli ACL SETUSER example ",
+    "rabbitmqctl add_user example ", "curl -b ",
+  ]) {
+    const command = prefix + "sampleword"
+    expect(words(command)).toEqual([])
+    expect(query(prefix)).toBeUndefined()
+    expect(query(prefix + "sam")).toBeUndefined()
+    const { model, predictor } = trained([command])
+    expect(model.snapshot().words).toEqual([])
+    expect(predictor.candidates(query("sam")!)).toEqual([])
+  }
+  expect(words("redis-cli -h localhost GET example")).toEqual(["redis-cli", "-h", "localhost", "GET", "example"])
+  expect(words("rabbitmqctl list_users")).toEqual(["rabbitmqctl", "list_users"])
+  expect(words("git switch -b feature")).toEqual(["git", "switch", "-b", "feature"])
+})
+
 test("shell queries find the flag or word being typed and the next word", () => {
   expect(query("git sta")).toMatchObject({ before: "git ", prefix: "sta", next: false })
   expect(query("git ")).toMatchObject({ prefix: "", next: true })

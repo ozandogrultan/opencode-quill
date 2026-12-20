@@ -58,7 +58,8 @@ and restart OpenCode ([details](#install)).
   typos, and skips paths, quoted strings, `$` expansions, assignments and any
   command that mentions a token, secret, password, passphrase, key, cookie or
   credential, passes a password flag (`curl -u user:pass`, `mysql -p…`,
-  `sshpass -p`, `docker login -p`), or contains a recognisable API token
+  `sshpass -p`, `docker login -p`), uses a recognized authentication command
+  such as `redis-cli AUTH` or `rabbitmqctl add_user`, or contains a recognisable API token
   (`sk-`, `ghp_`, `glpat-`, `xoxb-`, JWT, AWS key ID). Attachment and pasted-text chips are treated as non-prose:
   words are still suggested after them, but never inside them, and typo
   replacements are not offered while a chip is present.
@@ -356,6 +357,10 @@ your prose, so the model can reveal parts of your prompts. Quill does not store
 raw prompts or full message bodies. These files stay on your machine and are
 never tracked in Git or published to npm. `/quill clear` erases both learned
 models; the persisted on/off settings are separate.
+
+Shell secret filtering is heuristic. Updating Quill does not remove words
+learned by earlier versions. If a sensitive command may have been learned,
+use `/quill clear` to erase both models.
 
 The processed-ID ledger is not pruned: its memory usage, stored size, and full
 serialization cost grow with the number of processed messages. Word and context
