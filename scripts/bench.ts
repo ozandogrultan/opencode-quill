@@ -4,6 +4,7 @@ import { createStore, produce } from "solid-js/store"
 import frequencies from "subtlex-word-frequencies"
 import { ComposerGhost, type Composer } from "../src/ghost"
 import { emptySnapshot, PersonalModel, WordPredictor, type Snapshot } from "../src/predictor"
+import { phraseTail } from "../src/phrase"
 import { completionQuery } from "../src/prose"
 import plugin from "../src/tui"
 
@@ -85,6 +86,15 @@ for (const prefix of ["please che", "please chekc"]) {
   const query = completionQuery(prefix, prefix.length)!
   await measure(`Predict: ${prefix}`, () => predictor.candidates(query), 20)
 }
+
+const phraseModel = new PersonalModel()
+phraseModel.observe(Array.from({ length: 12 }, (_, index) => ({ id: `phrase:${index}`, text: "please run the tests today" })))
+const phrasePredictor = new WordPredictor([])
+phrasePredictor.setPersonal(phraseModel.snapshot())
+const phraseDraft = "please ru"
+const phrasePrediction = phrasePredictor.candidates(completionQuery(phraseDraft, phraseDraft.length)!)[0]
+if (!phrasePrediction || !phraseTail(phrasePredictor, phraseDraft, phrasePrediction)) throw new Error("Expected a phrase tail")
+await measure("Phrase tail: please ru", () => phraseTail(phrasePredictor, phraseDraft, phrasePrediction), 20)
 
 const draft = "review changes ".repeat(600) + "please comp"
 const ranges = Array.from({ length: 32 }, (_, i) => [i * 200, i * 200 + 6] as const)

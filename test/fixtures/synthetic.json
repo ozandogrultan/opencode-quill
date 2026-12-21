@@ -1,0 +1,519 @@
+{
+  "prose": [
+    {
+      "id": "0",
+      "text": "please run the tests before merging",
+      "project": "editor"
+    },
+    {
+      "id": "1",
+      "text": "please run the tests after refactoring the parser",
+      "project": "cli"
+    },
+    {
+      "id": "2",
+      "text": "please run the tests on the release branch",
+      "project": "docs"
+    },
+    {
+      "id": "3",
+      "text": "can you run the tests before merging the pull request",
+      "project": "editor"
+    },
+    {
+      "id": "4",
+      "text": "can you review the changes in the parser module",
+      "project": "cli"
+    },
+    {
+      "id": "5",
+      "text": "can you review the changes before the release",
+      "project": "docs"
+    },
+    {
+      "id": "6",
+      "text": "can you review the migration script",
+      "project": "editor"
+    },
+    {
+      "id": "7",
+      "text": "make sure the tests pass before merging",
+      "project": "cli"
+    },
+    {
+      "id": "8",
+      "text": "make sure the build passes on the release branch",
+      "project": "docs"
+    },
+    {
+      "id": "9",
+      "text": "make sure the tests pass after updating dependencies",
+      "project": "editor"
+    },
+    {
+      "id": "10",
+      "text": "check the configuration file for missing values",
+      "project": "cli"
+    },
+    {
+      "id": "11",
+      "text": "check the configuration options before deploying",
+      "project": "docs"
+    },
+    {
+      "id": "12",
+      "text": "check the connection pool settings",
+      "project": "editor"
+    },
+    {
+      "id": "13",
+      "text": "check the migration script before running it",
+      "project": "cli"
+    },
+    {
+      "id": "14",
+      "text": "please update the documentation for the new option",
+      "project": "docs"
+    },
+    {
+      "id": "15",
+      "text": "please update the documentation after the release",
+      "project": "editor"
+    },
+    {
+      "id": "16",
+      "text": "update the README.md file with the new example",
+      "project": "cli"
+    },
+    {
+      "id": "17",
+      "text": "read the README.md file before contributing",
+      "project": "docs"
+    },
+    {
+      "id": "18",
+      "text": "review the migration script for edge cases",
+      "project": "editor"
+    },
+    {
+      "id": "19",
+      "text": "review the configuration file before merging",
+      "project": "cli"
+    },
+    {
+      "id": "20",
+      "text": "run the tests before merging the pull request",
+      "project": "docs"
+    },
+    {
+      "id": "21",
+      "text": "run the tests after updating the snapshot",
+      "project": "editor"
+    },
+    {
+      "id": "22",
+      "text": "run the type checker before merging",
+      "project": "cli"
+    },
+    {
+      "id": "23",
+      "text": "run the type checker after updating types",
+      "project": "docs"
+    },
+    {
+      "id": "24",
+      "text": "fix the failing test in the parser module",
+      "project": "editor"
+    },
+    {
+      "id": "25",
+      "text": "fix the failing test before the release",
+      "project": "cli"
+    },
+    {
+      "id": "26",
+      "text": "deploy the staging application after the tests pass",
+      "project": "docs"
+    },
+    {
+      "id": "27",
+      "text": "deploy the staging application before the release",
+      "project": "editor"
+    },
+    {
+      "id": "28",
+      "text": "deploy the production application after approval",
+      "project": "cli"
+    },
+    {
+      "id": "29",
+      "text": "please deploy the staging application",
+      "project": "docs"
+    },
+    {
+      "id": "30",
+      "text": "what happens after deployment to production",
+      "project": "editor"
+    },
+    {
+      "id": "31",
+      "text": "what happens when the connection timeout expires",
+      "project": "cli"
+    },
+    {
+      "id": "32",
+      "text": "what happens if the migration script fails",
+      "project": "docs"
+    },
+    {
+      "id": "33",
+      "text": "please review the logs from the staging application",
+      "project": "editor"
+    },
+    {
+      "id": "34",
+      "text": "please review the logs before merging",
+      "project": "cli"
+    },
+    {
+      "id": "35",
+      "text": "please check the logs after deployment",
+      "project": "docs"
+    },
+    {
+      "id": "36",
+      "text": "make sure the migration script is idempotent",
+      "project": "editor"
+    },
+    {
+      "id": "37",
+      "text": "make sure the connection pool is closed",
+      "project": "cli"
+    },
+    {
+      "id": "38",
+      "text": "make sure the documentation is updated",
+      "project": "docs"
+    },
+    {
+      "id": "39",
+      "text": "please check the tests before merging",
+      "project": "editor"
+    },
+    {
+      "id": "40",
+      "text": "please check the tests after updating dependencies",
+      "project": "cli"
+    },
+    {
+      "id": "41",
+      "text": "can you check the tests on the release branch",
+      "project": "docs"
+    },
+    {
+      "id": "42",
+      "text": "please inspect `src/tui.tsx` and run the tests",
+      "project": "editor"
+    },
+    {
+      "id": "43",
+      "text": "update `install.sh` and check the tests",
+      "project": "cli"
+    },
+    {
+      "id": "44",
+      "text": "review `src/predictor.ts` before merging",
+      "project": "docs"
+    },
+    {
+      "id": "45",
+      "text": "check `package.json` for the new script",
+      "project": "editor"
+    },
+    {
+      "id": "46",
+      "text": "please update the changelog for the release",
+      "project": "cli"
+    },
+    {
+      "id": "47",
+      "text": "please update the changelog after merging",
+      "project": "docs"
+    },
+    {
+      "id": "48",
+      "text": "can you update the changelog before the release",
+      "project": "editor"
+    },
+    {
+      "id": "49",
+      "text": "make sure the changelog mentions the fix",
+      "project": "cli"
+    },
+    {
+      "id": "50",
+      "text": "please validate the configuration file",
+      "project": "docs"
+    },
+    {
+      "id": "51",
+      "text": "validate the configuration before deployment",
+      "project": "editor"
+    },
+    {
+      "id": "52",
+      "text": "can you validate the migration script",
+      "project": "cli"
+    },
+    {
+      "id": "53",
+      "text": "please verify the build output",
+      "project": "docs"
+    },
+    {
+      "id": "54",
+      "text": "verify the build output after deployment",
+      "project": "editor"
+    },
+    {
+      "id": "55",
+      "text": "please verify the tests after the update",
+      "project": "cli"
+    },
+    {
+      "id": "56",
+      "text": "please add a test for the new behavior",
+      "project": "docs"
+    },
+    {
+      "id": "57",
+      "text": "add a test for the connection timeout",
+      "project": "editor"
+    },
+    {
+      "id": "58",
+      "text": "can you add a test for the parser module",
+      "project": "cli"
+    },
+    {
+      "id": "59",
+      "text": "please remove the unused import",
+      "project": "docs"
+    },
+    {
+      "id": "60",
+      "text": "remove the unused dependency from package.json",
+      "project": "editor"
+    },
+    {
+      "id": "61",
+      "text": "can you remove the old configuration option",
+      "project": "cli"
+    },
+    {
+      "id": "62",
+      "text": "please clean up the temporary files",
+      "project": "docs"
+    },
+    {
+      "id": "63",
+      "text": "clean up the temporary files after deployment",
+      "project": "editor"
+    },
+    {
+      "id": "64",
+      "text": "please check the git status before committing",
+      "project": "cli"
+    },
+    {
+      "id": "65",
+      "text": "check the git diff before committing",
+      "project": "docs"
+    },
+    {
+      "id": "66",
+      "text": "please commit the changes with a clear message",
+      "project": "editor"
+    },
+    {
+      "id": "67",
+      "text": "commit the changes after updating the tests",
+      "project": "cli"
+    },
+    {
+      "id": "68",
+      "text": "please push the changes to the release branch",
+      "project": "docs"
+    },
+    {
+      "id": "69",
+      "text": "push the changes after the tests pass",
+      "project": "editor"
+    },
+    {
+      "id": "70",
+      "text": "can you open a pull request for the changes",
+      "project": "cli"
+    },
+    {
+      "id": "71",
+      "text": "open a pull request after merging the release",
+      "project": "docs"
+    },
+    {
+      "id": "72",
+      "text": "please document the new configuration option",
+      "project": "editor"
+    },
+    {
+      "id": "73",
+      "text": "document the new configuration option in the README",
+      "project": "cli"
+    },
+    {
+      "id": "74",
+      "text": "make sure the README mentions the new option",
+      "project": "docs"
+    },
+    {
+      "id": "75",
+      "text": "please confirm the tests pass on the release branch",
+      "project": "editor"
+    },
+    {
+      "id": "76",
+      "text": "confirm the build succeeds before deploying",
+      "project": "cli"
+    }
+  ],
+  "shell": [
+    {
+      "id": "shell-0",
+      "text": "git status --short"
+    },
+    {
+      "id": "shell-1",
+      "text": "git status --branch"
+    },
+    {
+      "id": "shell-2",
+      "text": "git log --oneline"
+    },
+    {
+      "id": "shell-3",
+      "text": "git log --stat"
+    },
+    {
+      "id": "shell-4",
+      "text": "git diff --stat"
+    },
+    {
+      "id": "shell-5",
+      "text": "git diff --cached"
+    },
+    {
+      "id": "shell-6",
+      "text": "git branch --list"
+    },
+    {
+      "id": "shell-7",
+      "text": "git branch --show-current"
+    },
+    {
+      "id": "shell-8",
+      "text": "git checkout main"
+    },
+    {
+      "id": "shell-9",
+      "text": "git checkout feature"
+    },
+    {
+      "id": "shell-10",
+      "text": "git commit --amend"
+    },
+    {
+      "id": "shell-11",
+      "text": "git commit -m fix"
+    },
+    {
+      "id": "shell-12",
+      "text": "git push --force"
+    },
+    {
+      "id": "shell-13",
+      "text": "git push origin main"
+    },
+    {
+      "id": "shell-14",
+      "text": "docker compose up --detach"
+    },
+    {
+      "id": "shell-15",
+      "text": "docker compose down"
+    },
+    {
+      "id": "shell-16",
+      "text": "docker compose logs --follow"
+    },
+    {
+      "id": "shell-17",
+      "text": "docker compose ps"
+    },
+    {
+      "id": "shell-18",
+      "text": "bun run test"
+    },
+    {
+      "id": "shell-19",
+      "text": "bun run typecheck"
+    },
+    {
+      "id": "shell-20",
+      "text": "bun run build"
+    },
+    {
+      "id": "shell-21",
+      "text": "bun run lint"
+    },
+    {
+      "id": "shell-22",
+      "text": "bun install --frozen-lockfile"
+    },
+    {
+      "id": "shell-23",
+      "text": "bun add example"
+    },
+    {
+      "id": "shell-24",
+      "text": "cargo build --release"
+    },
+    {
+      "id": "shell-25",
+      "text": "cargo test --workspace"
+    },
+    {
+      "id": "shell-26",
+      "text": "npm run build"
+    },
+    {
+      "id": "shell-27",
+      "text": "npm run test"
+    },
+    {
+      "id": "shell-28",
+      "text": "kubectl get pods"
+    },
+    {
+      "id": "shell-29",
+      "text": "kubectl logs --follow"
+    },
+    {
+      "id": "shell-30",
+      "text": "curl -H foo -H bar"
+    },
+    {
+      "id": "shell-31",
+      "text": "ls -la"
+    }
+  ]
+}

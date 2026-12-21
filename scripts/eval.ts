@@ -3,6 +3,8 @@ import { lstatSync, mkdirSync, realpathSync, statSync, writeFileSync } from "nod
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import frequencies from "subtlex-word-frequencies"
+import { VocabularyWindow } from "../src/boosts"
+import { phraseTail } from "../src/phrase"
 import { completionQuery, proseGrammar, type Grammar } from "../src/prose"
 import { PersonalModel, WordPredictor, type Prediction } from "../src/predictor"
 import { shellGrammar } from "../src/shell"
@@ -23,6 +25,22 @@ const showReplacements = flag("--replacements")
 const online = flag("--online")
 const perPromptPath = value("--per-prompt")
 const measurePhrases = flag("--phrases")
+const EXPERIMENT_NAMES = ["keyboardAware", "boostRecent", "boostProject", "commandAwareShell"] as const
+type ExperimentName = typeof EXPERIMENT_NAMES[number]
+type ExperimentFlags = Record<ExperimentName, boolean>
+const experimentalArg = args.find((arg) => arg === "--experimental" || arg.startsWith("--experimental="))
+const selectedExperiments = new Set<ExperimentName>()
+if (experimentalArg === "--experimental" || experimentalArg === "--experimental=all") {
+  for (const name of EXPERIMENT_NAMES) selectedExperiments.add(name)
+} else if (experimentalArg?.startsWith("--experimental=")) {
+  for (const name of experimentalArg.slice("--experimental=".length).split(",")) {
+    if (!name) continue
+    if (!EXPERIMENT_NAMES.includes(name as ExperimentName)) throw new Error(`Unknown experiment: ${name}`)
+    selectedExperiments.add(name as ExperimentName)
+  }
+}
+const experiments = Object.fromEntries(EXPERIMENT_NAMES.map((name) => [name, selectedExperiments.has(name)])) as ExperimentFlags
+const experimental = selectedExperiments.size > 0
 const PHRASE_THRESHOLDS = [0.3, 0.5, 0.7]
 const PHRASE_WORDS = 3
 
@@ -43,8 +61,15 @@ if (flag("--bootstrap")) {
   process.exit(0)
 }
 
-type Prompt = { id: string; text: string; session?: string; time?: number }
+type Prompt = { id: string; text: string; session?: string; time?: number; project?: string }
 type Corpus = { prose: Prompt[]; shell: Prompt[] }
+const projectValue = (value: unknown): string | undefined =>
+  typeof value === "string" && value && value !== "global" ? value : undefined
+const withProject = (prompt: Prompt): Prompt => {
+  const { project: raw, ...rest } = prompt
+  const project = projectValue(raw)
+  return project === undefined ? rest : { ...rest, project }
+}
 
 const usable = (row: any): row is Prompt =>
   typeof row?.id === "string" && typeof row.text === "string" && !!row.text.trim() && row.text.length <= 4000 && row.text.split("\n").length <= 12
@@ -52,10 +77,13 @@ const usable = (row: any): row is Prompt =>
 function fromDatabase(): Corpus {
   const db = new Database(dbPath, { readonly: true })
   try {
+    const columns = (db.query("PRAGMA table_info(session_v2)").all() as { name: string }[]).map((column) => column.name)
+    const projectColumn = columns.includes("project_id") ? "project_id" : columns.includes("projectID") ? "projectID" : undefined
+    const projectField = projectColumn ? `, s.${projectColumn} AS project` : ""
     const rows = (type: string, field: string) => db.query(
-      "SELECT m.id AS id, json_extract(m.data, ?) AS text, m.session_id AS session, m.time_created AS time FROM session_message m JOIN session_v2 s ON s.id = m.session_id " +
+      `SELECT m.id AS id, json_extract(m.data, ?) AS text, m.session_id AS session, m.time_created AS time${projectField} FROM session_message m JOIN session_v2 s ON s.id = m.session_id ` +
       "WHERE m.type = ? AND s.parent_id IS NULL ORDER BY m.time_created, m.id",
-    ).all(field, type) as Prompt[]
+    ).all(field, type).map((row) => withProject(row as Prompt)) as Prompt[]
     return { prose: rows("user", "$.text"), shell: rows("shell", "$.command") }
   } finally {
     db.close()
@@ -66,7 +94,8 @@ async function fromFile(path: string): Promise<Corpus> {
   const data = await Bun.file(path).json()
   const ordered = (prompts: Prompt[]) =>
     prompts.every((prompt) => Number.isFinite(prompt?.time)) ? prompts.map((prompt, index) => ({ prompt, index })).sort((a, b) => a.prompt.time! - b.prompt.time! || a.index - b.index).map(({ prompt }) => prompt) : prompts
-  return Array.isArray(data) ? { prose: ordered(data), shell: [] } : { prose: ordered(data.prose ?? []), shell: ordered(data.shell ?? []) }
+  const cleaned = (prompts: Prompt[]) => ordered(prompts).map(withProject)
+  return Array.isArray(data) ? { prose: cleaned(data), shell: [] } : { prose: cleaned(data.prose ?? []), shell: cleaned(data.shell ?? []) }
 }
 
 function writeOutsideRepository(option: string, path: string, content: string): void {
@@ -120,8 +149,9 @@ function changesPrefix(prediction: Prediction, typed: string): boolean {
 }
 
 type Typing = { keys: number; accepts: number; shown: number; wrong: number; accepted: number; extraWords: number }
+type PhraseThreshold = number | "inline" | "inline-tab"
 
-function typeOut(grammar: Grammar, predictor: WordPredictor, text: string, threshold?: number): Typing {
+function typeOut(grammar: Grammar, predictor: WordPredictor, text: string, threshold?: PhraseThreshold): Typing {
   const typing: Typing = { keys: 0, accepts: 0, shown: 0, wrong: 0, accepted: 0, extraWords: 0 }
   const exact = (draft: string) => text.startsWith(draft) && !/^[\p{L}\p{N}\p{M}'’_-]/u.test(text.slice(draft.length, draft.length + 2))
   let cursor = 0
@@ -133,7 +163,13 @@ function typeOut(grammar: Grammar, predictor: WordPredictor, text: string, thres
       const word = text.slice(0, cursor - (top.replace ?? 0)) + top.suffix
       let draft = word
       let words = 0
-      while (threshold !== undefined && words < PHRASE_WORDS) {
+      let tail = ""
+      if (threshold === "inline" || threshold === "inline-tab") {
+        tail = phraseTail(predictor, text.slice(0, cursor), top)
+        draft += tail
+        words = tail.split(" ").length - 1
+      }
+      while (grammar.prose && typeof threshold === "number" && words < PHRASE_WORDS) {
         const spaced = draft + " "
         const chained = completionQuery(spaced, spaced.length, [], true, grammar)
         const candidate = chained?.next ? predictor.candidates(chained)[0] : undefined
@@ -150,6 +186,7 @@ function typeOut(grammar: Grammar, predictor: WordPredictor, text: string, thres
         if (words) {
           typing.shown++
           typing.wrong++
+          if (threshold === "inline-tab" && exact(word)) typing.keys += [...tail].length
         }
         if (word.length > cursor && exact(word)) {
           typing.accepts++
@@ -168,8 +205,13 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
   let model = new PersonalModel(undefined, grammar)
   model.observe(train)
   const snapshot = model.snapshot()
-  const predictor = new WordPredictor(grammar.prose ? frequencies : [], grammar, 0)
+  const predictor = new WordPredictor(grammar.prose ? frequencies : [], grammar, 0, {
+    keyboardAware: experiments.keyboardAware, commandAwareShell: experiments.commandAwareShell,
+  })
   predictor.setPersonal(snapshot)
+  const window = grammar.prose && (experiments.boostRecent || experiments.boostProject) ? new VocabularyWindow() : undefined
+  const evidence = (prompt: Prompt, index: number) => ({ ...prompt, created: prompt.time ?? index })
+  window?.observe(train.map(evidence))
   let bigrams = new Map<string, number>(snapshot.bigrams)
   const wrongByPrefix: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4+": 0 }
   const m = {
@@ -181,13 +223,14 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
     endPositions: 0, endShown: 0, endHarmless: 0, endWrong: 0,
     endWrongKinds: { longer: 0, apostrophe: 0, replacement: 0 },
     replaceChanging: 0, replacePreserving: 0, endReplaceChanging: 0,
+    trailingPositions: 0, trailingShown: 0, trailingDuplicate: 0,
   }
   const missed = new Map<string, number>()
   const alternatives = { wordsTop3: 0, wordsTop3WithSummon: 0, automaticSaved: 0, cycleSaved: 0, netSaved: 0, cyclePresses: 0, summonPresses: 0, acceptPresses: 0 }
   const phrases = {
     chars: 0,
     single: { keys: 0, accepts: 0 },
-    thresholds: PHRASE_THRESHOLDS.map((threshold) => ({ threshold, keys: 0, accepts: 0, shown: 0, wrong: 0, accepted: 0, extraWords: 0 })),
+    thresholds: (grammar.prose ? [...PHRASE_THRESHOLDS, "inline" as const, "inline-tab" as const] : []).map((threshold) => ({ threshold, keys: 0, accepts: 0, shown: 0, wrong: 0, accepted: 0, extraWords: 0 })),
   }
   const rows: number[][] = []
   const tally = () => [
@@ -195,6 +238,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
     m.words, m.wordsTop1, m.nextShown, m.nextTop1, m.keysSaved,
   ]
   for (const prompt of test) {
+    if (window) predictor.setBoosts(window.boosts(experiments.boostRecent, experiments.boostProject ? prompt.project : undefined))
     const before = tally()
     let cursor = 0
     let query: ReturnType<typeof completionQuery>
@@ -325,6 +369,18 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
         }
       }
     }
+    if (!grammar.prose) {
+      const spaced = prompt.text.replace(/\s+$/, "") + " "
+      const trailingQuery = completionQuery(spaced, spaced.length, [], false, grammar)
+      if (trailingQuery?.next) {
+        m.trailingPositions++
+        const trailing = predictor.candidates(trailingQuery, 1)
+        if (trailing.length) {
+          m.trailingShown++
+          if (trailingQuery.words?.some((word) => word.text === trailing[0].word)) m.trailingDuplicate++
+        }
+      }
+    }
     if (measurePhrases) {
       phrases.chars += [...prompt.text].length
       const single = typeOut(grammar, predictor, prompt.text)
@@ -338,6 +394,7 @@ function evaluate(grammar: Grammar, prompts: Prompt[], examples: boolean) {
     const after = tally()
     rows.push(after.map((count, index) => count - before[index]))
     if (online) {
+      window?.observe([evidence(prompt, train.length + rows.length - 1)])
       model.observe([prompt])
       const learned = model.snapshot()
       model = new PersonalModel(learned, grammar)
@@ -357,6 +414,8 @@ const examples = flag("--examples")
 const result = {
   split,
   source: promptsPath ?? dbPath,
+  experimental,
+  experiments,
   online,
   alternatives: measureAlternatives,
   prose: evaluate(proseGrammar, corpus.prose, examples),
@@ -377,7 +436,7 @@ if (flag("--json")) {
   console.log("net keys saved (code points): per word, the most keys the automatic top-1 suggestion saves at any one position (a word is counted once)")
   console.log("gross chars saved, not additive: prefix = word length - prefix typed - 1 at the first prefix whose top-1 is right; next-word = word length - 1 when top-1 is right")
   if (measureAlternatives) console.log("alternatives: best available action per word, assuming the list fits and the intended candidate is known")
-  if (measurePhrases) console.log(`phrases: greedy typing, one key per character or accept; chained next words (up to ${PHRASE_WORDS}) are shown while each step's confidence meets the threshold and accepted only when all are right`)
+  if (measurePhrases) console.log(`phrases: greedy typing, one key per character or accept; chained next words (up to ${PHRASE_WORDS}) are shown while each step's confidence meets the threshold. inline uses the shipped phraseTail policy (Right on a wrong tail); inline-tab charges deletions for a wrong extra tail`)
   for (const name of ["prose", "shell"] as const) {
     const m = result[name]
     console.log(`\n${name}: train ${m.train}, test ${m.test} prompts, ${m.words} words`)
@@ -396,6 +455,9 @@ if (flag("--json")) {
       ["complete-word positions", m.endPositions],
       ["  shown / harmless / wrong", `${m.endShown} / ${m.endHarmless} / ${m.endWrong}`],
       ["  longer / apostrophe / replaced", Object.values(m.endWrongKinds).join(" / ")],
+      ...(name === "shell" ? [[
+        "trailing-space suggestions", `${m.trailingShown} shown / ${m.trailingDuplicate} duplicate of ${m.trailingPositions}`,
+      ] as [string, string]] : []),
       ...(showReplacements ? [
         ["wrong replacements in a word", `${m.replaceChanging} changing the prefix / ${m.replacePreserving} preserving it`],
         ["wrong replacements at word end", `${m.endReplaceChanging} changing the prefix`],

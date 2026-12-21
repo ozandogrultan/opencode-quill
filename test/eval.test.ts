@@ -20,6 +20,95 @@ function withTemp<T>(check: (directory: string) => T): T {
   }
 }
 
+test("the frozen synthetic replay compares opt-in ranking and real inline phrases", () => {
+  const replay = (...flags: string[]) => JSON.parse(run("--prompts", join(import.meta.dir, "fixtures/synthetic.json"), "--online", "--phrases", "--json", ...flags).stdout.toString())
+  const defaults = replay()
+  expect(defaults.prose.keysSaved).toBe(232)
+  expect(defaults.shell.keysSaved).toBe(5)
+  expect(defaults.shell.trailingShown).toBe(0)
+  const enabled = replay("--experimental")
+  expect(enabled.experimental).toBe(true)
+  expect(enabled.experiments).toEqual({ keyboardAware: true, boostRecent: true, boostProject: true, commandAwareShell: true })
+  expect(enabled.prose.keysSaved).toBeGreaterThanOrEqual(defaults.prose.keysSaved - 1)
+  expect(enabled.prose.wrongShown).toBeLessThanOrEqual(defaults.prose.wrongShown + 1)
+  expect(enabled.prose.nextWrong).toBeLessThanOrEqual(defaults.prose.nextWrong)
+  expect(enabled.shell.trailingShown).toBeLessThanOrEqual(defaults.shell.trailingShown)
+  const phrases = defaults.prose.phrases
+  const inline = phrases.thresholds.find((row: { threshold: string | number }) => row.threshold === "inline")
+  const tabHabit = phrases.thresholds.find((row: { threshold: string | number }) => row.threshold === "inline-tab")
+  expect(inline.keys).toBeLessThan(phrases.single.keys)
+  expect(inline.accepted).toBeGreaterThan(0)
+  expect(inline.accepted + inline.wrong).toBe(inline.shown)
+  expect(tabHabit.shown).toBe(inline.shown)
+  expect(tabHabit.wrong).toBe(inline.wrong)
+  expect(tabHabit.keys).toBeGreaterThanOrEqual(inline.keys)
+})
+
+test("experimental flags select one feature at a time and reject unknown names", () => {
+  const fixture = join(import.meta.dir, "fixtures/synthetic.json")
+  const runOne = (flag: string) => run("--prompts", fixture, "--online", "--phrases", "--json", flag)
+  const keyboard = JSON.parse(runOne("--experimental=keyboardAware").stdout.toString())
+  expect(keyboard.experiments).toEqual({ keyboardAware: true, boostRecent: false, boostProject: false, commandAwareShell: false })
+  const shell = JSON.parse(runOne("--experimental=commandAwareShell").stdout.toString())
+  expect(shell.experiments).toEqual({ keyboardAware: false, boostRecent: false, boostProject: false, commandAwareShell: true })
+  const boosts = JSON.parse(runOne("--experimental=boostRecent,boostProject").stdout.toString())
+  expect(boosts.experiments).toEqual({ keyboardAware: false, boostRecent: true, boostProject: true, commandAwareShell: false })
+  const unknown = runOne("--experimental=unknown")
+  expect(unknown.exitCode).not.toBe(0)
+  expect(unknown.stderr.toString()).toContain("Unknown experiment: unknown")
+})
+
+test("shell trailing-space replay reports duplicated tokens", () => {
+  withTemp((directory) => {
+    const path = join(directory, "prompts.json")
+    writeFileSync(path, JSON.stringify({
+      prose: [],
+      shell: [
+        ...Array.from({ length: 4 }, (_, id) => ({ id: String(id), text: "npm run run" })),
+        { id: "trailing", text: "npm run" },
+      ],
+    }))
+    const shell = JSON.parse(run("--prompts", path, "--json").stdout.toString()).shell
+    expect(shell.trailingShown).toBeGreaterThan(0)
+    expect(shell.trailingDuplicate).toBeGreaterThan(0)
+  })
+})
+
+test("database replay reads optional project ids without failing on old schemas", () => {
+  withTemp((directory) => {
+    const dbPath = join(directory, "history.db")
+    const db = new Database(dbPath)
+    try {
+      db.exec(`
+        CREATE TABLE session_v2 (id, parent_id, project_id);
+        CREATE TABLE session_message (id, session_id, type, time_created, data);
+      `)
+      const session = db.prepare("INSERT INTO session_v2 VALUES (?, NULL, ?)")
+      const message = db.prepare("INSERT INTO session_message VALUES (?, ?, 'user', ?, ?)")
+      for (let index = 0; index < 10; index++) {
+        const id = `s${index}`
+        session.run(id, index === 0 ? "global" : index % 2 ? "alpha" : "beta")
+        message.run(`m${index}`, id, index, JSON.stringify({ text: index % 2 ? "please review the changes" : "please run the tests" }))
+      }
+    } finally {
+      db.close()
+    }
+    const execution = run("--db", dbPath, "--online", "--experimental=boostProject", "--json")
+    expect(execution.exitCode).toBe(0)
+    const result = JSON.parse(execution.stdout.toString())
+    expect(result.experiments.boostProject).toBe(true)
+    expect(result.prose.test).toBeGreaterThan(0)
+    expect(result.prose.words).toBeGreaterThan(0)
+    const frozen = join(directory, "frozen.json")
+    const freezing = run("--db", dbPath, "--freeze", frozen)
+    expect(freezing.exitCode).toBe(0)
+    const corpus = JSON.parse(readFileSync(frozen, "utf8"))
+    expect(corpus.prose.length).toBe(10)
+    expect(corpus.prose.every((prompt: { project?: string }) => prompt.project !== "global")).toBe(true)
+    expect(corpus.prose.some((prompt: { project?: string }) => prompt.project === "alpha")).toBe(true)
+  })
+})
+
 test("freezes synthetic history only in new owner-only files outside the real repository", () => {
   withTemp((directory) => {
     const inside = mkdtempSync(join(root, "..quill-eval-"))

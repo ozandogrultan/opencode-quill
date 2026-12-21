@@ -12,9 +12,11 @@ README.md is the user-facing contract — read it before changing behavior.
 - `src/shell.ts` — `shellGrammar`: shell-mode masking, tokenization, and secret filtering.
 - `src/predictor.ts` — n-gram language model, SUBTLEX prior blending, learning, and candidate ranking.
 - `src/ghost.ts` — OpenTUI buffer painting, cursor tracking, eligibility checks, and insertion.
+- `src/phrase.ts` — conservative phrase-tail construction with confidence, support and caps guards.
+- `src/boosts.ts` — bounded in-memory recency and project vocabulary window for opt-in prose ranking.
 - `src/options.ts` — option parsing and validation.
 - `src/keymap.ts` — reactive keymap layer construction for accept, dismiss, cycle and summon actions, plus picker Up and Down.
-- `scripts/eval.ts` — `bun run eval`: replays your OpenCode history (read-only DB) through the predictor on a time split and prints aggregate metrics. `--split val|test`, `--json`, `--db <path>`, `--prompts <file>` (frozen benchmark), `--freeze <file>` (write one with session and time, owner-only, keep outside the repo; older frozen files without them load in file order), `--examples`, `--online` (score-then-learn: each test prompt is learned after it is scored, as the plugin does), `--per-prompt <file>` (owner-only per-prompt metric counts, numbers only, outside the repo), `--bootstrap <before.json> <after.json>` (paired 95% CIs from two `--per-prompt` files, resampling whole sessions when both carry session indexes, see `scripts/bootstrap.ts`), `--alternatives` (coverage and net keystrokes for cycling and summoning), `--replacements` (wrong replacements in a word and at word end, split by whether they change the typed prefix), `--phrases` (greedy typing replay comparing single-word suggestions with chained next-word phrases at several confidence thresholds). The headline metric is `keysSaved` (net keys saved by automatic suggestions); `prefixSaved` and `nextSaved` are an overlapping gross breakdown.
+- `scripts/eval.ts` — `bun run eval`: replays your OpenCode history (read-only DB) through the predictor on a time split and prints aggregate metrics. `--split val|test`, `--json`, `--db <path>`, `--prompts <file>` (frozen benchmark), `--freeze <file>` (write one with session and time, owner-only, keep outside the repo; older frozen files without them load in file order), `--examples`, `--online` (score-then-learn: each test prompt is learned after it is scored, as the plugin does), `--per-prompt <file>` (owner-only per-prompt metric counts, numbers only, outside the repo), `--bootstrap <before.json> <after.json>` (paired 95% CIs from two `--per-prompt` files, resampling whole sessions when both carry session indexes, see `scripts/bootstrap.ts`), `--alternatives` (coverage and net keystrokes for cycling and summoning), `--replacements` (wrong replacements in a word and at word end, split by whether they change the typed prefix), `--phrases` (greedy typing replay comparing single-word suggestions with chained next-word phrases at several confidence thresholds plus `inline` and `inline-tab` phrase modes), `--experimental=<names>` (comma-separated subset of `keyboardAware`, `boostRecent`, `boostProject`, `commandAwareShell`; bare `--experimental` enables all), trailing-space shell suggestions, and optional `project_id` metadata in database / frozen prompts. The headline metric is `keysSaved` (net keys saved by automatic suggestions); `prefixSaved` and `nextSaved` are an overlapping gross breakdown. `test/fixtures/synthetic.json` is the synthetic offline replay corpus.
 - `scripts/probes.ts` — `bun run eval --probes`: synthetic typo, missing-apostrophe and technical-swap probes against the shipped prior; needs no history and prints no prompt text.
 - `test/` — Bun unit and installer tests.
 - `bunfig.toml` — preloads the OpenTUI Solid transform for tests.
@@ -30,7 +32,8 @@ README.md is the user-facing contract — read it before changing behavior.
   `src/tui.tsx`. Messages are deduplicated by `<sessionID>:<messageID>`. Prose is
   masked against code, paths, URLs, shell commands, and large pastes.
 - **Model Growth:** Counts words, bigrams (`u\0w`), trigrams (`u\0v\0w`), and
-  mid-sentence casing forms. A word joins the vocabulary once it has been seen
+  mid-sentence casing forms; the shell model also counts repeated flag names (`repeats`).
+  A word joins the vocabulary once it has been seen
   more than once, unless it is a prefix of a learned word used at least 3x as often.
   The model is pruned on persistence and halved past a total-count budget; limits
   live as constants in `src/predictor.ts`.
@@ -50,6 +53,9 @@ bun run test
 bun run typecheck
 bun run lint:sh
 bun run eval
+bun run eval --probes
+bun run eval --prompts test/fixtures/synthetic.json --online --phrases
+bun run bench
 ```
 
 ## Hard-won rules
