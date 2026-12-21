@@ -4,6 +4,7 @@ import { InputRenderable, TextareaRenderable, type BoxRenderable } from "@opentu
 import { createEffect, createRoot, createSignal, onCleanup, untrack } from "solid-js"
 import { unwrap } from "solid-js/store"
 import frequencies from "subtlex-word-frequencies"
+import { VocabularyWindow } from "./boosts"
 import { normalizeWord, proseGrammar, type Grammar } from "./prose"
 import { ComposerGhost, dimGhostColor, findComposer, opaqueBackground, type Usage } from "./ghost"
 import { completionLayer, displayShortcut } from "./keymap"
@@ -30,7 +31,9 @@ export default Plugin.define({
       initial: { snapshot: emptySnapshot() },
     })
     const predictor = new WordPredictor(frequencies, proseGrammar, options.minSuggestedWordLength, options)
-    const shellPredictor = new WordPredictor([], shellGrammar, options.minSuggestedWordLength)
+    const shellPredictor = new WordPredictor([], shellGrammar, options.minSuggestedWordLength, options)
+    const vocabulary = options.boostRecent || options.boostProject ? new VocabularyWindow() : undefined
+    const [windowRevision, refreshWindow] = createSignal(0)
     const composers = new Map<string, { marker: BoxRenderable; mode: () => "normal" | "shell" }>()
     const seeded = new Set<string>()
     const inFlight = new Map<string, { pending: boolean; announce: boolean }>()
@@ -91,7 +94,7 @@ export default Plugin.define({
         return {
           summon: shortcut("quill.summon"),
           cycle: !!(shortcut("quill.next") || shortcut("quill.previous")),
-          accept: shortcut("quill.accept"),
+          accept: (options.completePhrases && shortcut("quill.acceptPhrase")) || shortcut("quill.accept"),
           dismiss: shortcut("quill.dismiss"),
           colors: {
             text: text.base,
@@ -99,7 +102,7 @@ export default Plugin.define({
             background: opaqueBackground([background.raised.base, background.base], text.base),
           },
         }
-      }, () => privateMode() ? undefined : usage)
+      }, () => privateMode() ? undefined : usage, options.completePhrases && options.acceptKeys.some((key) => key.toLowerCase() === "tab"))
     }
 
     const sessionInfo = (sessionID: string) =>
@@ -116,8 +119,7 @@ export default Plugin.define({
       const seen = new Set(snapshot.seen)
       const fresh = (prompt: Candidate) => !seen.has(prompt.id) && permitted(prompt.created, snapshot.clearedAt)
       const todo = items.filter((item) => item.version === resetVersion && item.candidates.some(fresh))
-      if (!todo.length) return
-      await update((draft) => {
+      if (todo.length) await update((draft) => {
         if (!canLearn() || !allowed()) return
         const latest = new PersonalModel(unwrap(draft.snapshot), grammar)
         let changed = false
@@ -133,6 +135,17 @@ export default Plugin.define({
         }
         if (changed) draft.snapshot = latest.snapshot()
       })
+      if (!vocabulary || !grammar.prose || !canLearn()) return
+      const current = unwrap(store.snapshot)
+      const retained = todo.length ? new Set(current.seen) : seen
+      const prompts = items.flatMap((item) => {
+        const session = sessionInfo(item.sessionID)
+        if (item.version !== resetVersion || !session || session.parentID) return []
+        return item.candidates
+          .filter((prompt) => retained.has(prompt.id) && permitted(prompt.created, current.clearedAt))
+          .map((prompt) => ({ ...prompt, project: session.projectID }))
+      })
+      if (vocabulary.observe(prompts, current.words)) refreshWindow((value) => value + 1)
     }
 
     const leaveBatch = async (group: Batch) => {
@@ -210,6 +223,8 @@ export default Plugin.define({
         state.announce = false
       }
       const cleared = { ...emptySnapshot(), clearedAt: Date.now() }
+      vocabulary?.clear()
+      refreshWindow((value) => value + 1)
       predictor.setPersonal(cleared)
       shellPredictor.setPersonal(cleared)
       await setLearning((draft) => { draft.snapshot = cleared })
@@ -228,6 +243,13 @@ export default Plugin.define({
     }
 
     const disposeEffects = createRoot((dispose) => {
+      if (vocabulary) createEffect(() => {
+        windowRevision()
+        const route = context.ui.router.current()
+        const rawProject = options.boostProject && route.type === "session" ? sessionInfo(route.sessionID)?.projectID : undefined
+        const project = rawProject && rawProject !== "global" ? rawProject : undefined
+        if (predictor.setBoosts(vocabulary.boosts(options.boostRecent, project))) ghost?.invalidate()
+      })
       createEffect(() => {
         const dictionary = [...(settings.dictionary ?? []), ...options.dictionary]
         if (predictor.setVocabulary(dictionary, settings.ignored ?? [])) ghost?.invalidate()
@@ -341,6 +363,8 @@ export default Plugin.define({
               })
               if (command.type === "forget") {
                 await setLearning((draft) => { draft.snapshot = forgetWord(unwrap(draft.snapshot), key) })
+                vocabulary?.forget(key)
+                refreshWindow((value) => value + 1)
                 if (predictor.setPersonal(unwrap(learning.snapshot))) ghost?.invalidate()
               }
               const labels = { add: "Added to dictionary", forget: "Forgot learned word", ignore: "Suggestions blocked", unignore: "Suggestions allowed" }

@@ -1,6 +1,7 @@
 import { RGBA, TextAttributes, type CliRenderer, type OptimizedBuffer, type Renderable, type TextareaRenderable } from "@opentui/core"
 import { completionQuery, type TextRange } from "./prose"
 import type { Prediction, WordPredictor } from "./predictor"
+import { phraseTail } from "./phrase"
 
 export type Composer = {
   editor: TextareaRenderable
@@ -38,11 +39,13 @@ type CandidateMemo = {
   summoned: boolean
   prefix: string
   picker: boolean
+  tail?: string
 }
 
 type PaintedSuggestion = {
   memo: CandidateMemo
   prediction: Prediction
+  tail: string
   picker?: { geometry: string; drawn: boolean }
 }
 
@@ -102,6 +105,7 @@ export class ComposerGhost {
     private readonly shellPredictor?: WordPredictor,
     private readonly alternatives?: () => Alternatives,
     private readonly usage?: () => Usage | undefined,
+    private readonly completePhrases = false,
   ) {
     this.draw = (buffer) => { if (!this.disposed) this.paint(buffer) }
     renderer.addPostProcessFn(this.draw)
@@ -141,6 +145,17 @@ export class ComposerGhost {
   private fits(prediction: Prediction): boolean {
     const room = this.room()
     return room > 0 && this.editor.editBuffer.measureText(prediction.replace ? ` → ${prediction.suffix}` : prediction.suffix) <= room
+  }
+
+  private phrase(memo: CandidateMemo, prediction: Prediction): string {
+    if (!this.completePhrases || memo.picker || memo.summoned || memo.index !== 0 || prediction !== memo.predictions[0] || prediction.replace ||
+      memo.marks !== "" || memo.offset !== memo.text.length || memo.predictor !== this.predictor || this.view().shell) return ""
+    const raw = memo.tail ??= phraseTail(memo.predictor, memo.text, prediction)
+    if (!raw) return ""
+    const room = this.room()
+    const pieces = raw.match(/ [^ ]+/g) ?? []
+    while (pieces.length && this.editor.editBuffer.measureText(prediction.suffix + pieces.join("")) > room) pieces.pop()
+    return pieces.join("")
   }
 
   invalidate(): void {
@@ -237,11 +252,12 @@ export class ComposerGhost {
     }
     const cursor = this.editor.visualCursor
     const room = this.room()
-    const ghost = prediction.replace ? ` → ${prediction.suffix}` : prediction.suffix
     if (!this.fits(prediction)) {
       this.shown = undefined
       return
     }
+    const tail = this.phrase(this.memo!, prediction)
+    const ghost = (prediction.replace ? ` → ${prediction.suffix}` : prediction.suffix) + tail
     const x = this.editor.screenX + cursor.visualCol
     const y = this.editor.screenY + cursor.visualRow
     const memo = this.memo!
@@ -269,10 +285,18 @@ export class ComposerGhost {
       memo.counted.add(prediction)
       usage.shown++
     }
-    this.shown = { memo, prediction, picker: attempted ? { geometry: this.pickerGeometry(), drawn: picker } : undefined }
+    this.shown = { memo, prediction, tail, picker: attempted ? { geometry: this.pickerGeometry(), drawn: picker } : undefined }
   }
 
   accept(): boolean {
+    return this.take(false)
+  }
+
+  acceptPhrase(): boolean {
+    return this.take(true)
+  }
+
+  private take(phrase: boolean): boolean {
     const shown = this.shown
     if (!shown || !this.visible()) return false
     const { memo } = shown
@@ -284,15 +308,17 @@ export class ComposerGhost {
     const marks = this.editor.extmarks.getAll()
     if (!completionQuery(memo.text, memo.offset, this.protectedRanges(marks), this.completeAtLineEnd, memo.predictor.grammar)) return false
     if ((marks.length || memo.offset !== memo.text.length) && prediction.replace) return false
+    const tail = phrase && prediction === shown.prediction && shown.tail && this.phrase(memo, prediction) === shown.tail ? shown.tail : ""
+    const inserted = prediction.suffix + tail
     memo.picker = false
     this.shown = undefined
-    let net = [...prediction.suffix].length
+    let net = [...inserted].length
     if (prediction.replace) {
       net -= [...memo.text.slice(memo.text.length - prediction.replace)].length
-      this.editor.replaceText(memo.text.slice(0, memo.text.length - prediction.replace) + prediction.suffix)
+      this.editor.replaceText(memo.text.slice(0, memo.text.length - prediction.replace) + inserted)
       this.editor.gotoBufferEnd()
     } else {
-      this.editor.insertText(prediction.suffix)
+      this.editor.insertText(inserted)
     }
     const usage = this.usage?.()
     if (usage) {

@@ -189,3 +189,162 @@ test("shell completion stays silent when the typed command is already the top ma
   predictor.setPersonal(model.snapshot())
   expect(predictor.candidates(query("ls")!, 1)).toEqual([])
 })
+
+test("commandAwareShell prefers the current command's subcommands and flags past extra arguments", () => {
+  const commands = ["git commit --amend", "git commit --amend", "git push --force", "git push --force", "git push --force", "ls --all", "ls --all"]
+  const model = new PersonalModel(undefined, shellGrammar)
+  model.observe(commands.flatMap((text, row) => [0, 1, 2].map((index) => ({ id: `${row}:${index}`, text }))))
+  const build = (commandAwareShell: boolean) => {
+    const predictor = new WordPredictor([], shellGrammar, 0, { commandAwareShell })
+    predictor.setPersonal(model.snapshot())
+    return predictor
+  }
+  const plain = build(false)
+  const aware = build(true)
+  expect(plain.candidates(query("git commit -m x ")!, 1)).toEqual([])
+  expect(aware.candidates(query("git commit -m x ")!, 1)[0]).toMatchObject({ word: "--amend", suffix: "--amend" })
+  expect(aware.candidates(query("git commit -m x --am")!, 1)[0]).toMatchObject({ word: "--amend", suffix: "end" })
+  expect(plain.candidates(query("git commit -m x --")!, 1)[0]).toMatchObject({ word: "--force" })
+  expect(aware.candidates(query("git commit -m x --")!, 1)[0]).toMatchObject({ word: "--amend" })
+  expect(aware.candidates(query("git commit --amend --am")!, 1)).toEqual([])
+  expect(aware.candidates(query("git commit --amend ")!, 1)).toEqual([])
+  expect(aware.candidates(query("git commit -m x | ls --a")!, 1)[0]).toMatchObject({ word: "--all", suffix: "ll" })
+  expect(aware.candidates(query("git commit -m x | --a")!, 1)).toEqual(plain.candidates(query("git commit -m x | --a")!, 1))
+  expect(aware.candidates(query("git commit -m x && git push -f x --fo")!, 1)[0]).toMatchObject({ word: "--force" })
+})
+
+test("shell ranking distinguishes commands sharing a subcommand and resets across lines", () => {
+  const { model } = trained(["docker build --pull", "bun build --outdir", "bun build --outdir"])
+  const aware = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  aware.setPersonal(model.snapshot())
+  expect(aware.candidates(query("docker build extra --")!, 1)[0]?.word).toBe("--pull")
+  expect(aware.candidates(query("bun build --outdir\ndocker build extra ")!, 1)[0]?.word).toBe("--pull")
+})
+
+test("commandAwareShell keeps secret commands masked", () => {
+  const { model } = trained(["git commit --amend -m token"])
+  expect(model.snapshot().words).toEqual([])
+  const predictor = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  predictor.setPersonal(model.snapshot())
+  expect(predictor.candidates(query("git commit x --am")!, 1)).toEqual([])
+})
+
+test("commandAwareShell anchors only flags past arguments and keeps repeatable flags", () => {
+  const { model } = trained(["npm run build", "npm run test", "git checkout main", "git checkout main", "docker compose up", "curl -H -H -H", "ls -v"])
+  const aware = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  const plain = new WordPredictor([], shellGrammar, 0)
+  aware.setPersonal(model.snapshot())
+  plain.setPersonal(model.snapshot())
+  for (const text of ["npm run build ", "git checkout main ", "docker compose up ", "npm run x b", "git checkout x m"]) {
+    expect(aware.candidates(query(text)!, 1)).toEqual(plain.candidates(query(text)!, 1))
+  }
+  expect(aware.candidates(query("git checkout ")!, 1)[0]?.word).toBe("main")
+  expect(aware.candidates(query("curl -H -")!, 1)[0]?.word).toBe("-H")
+  expect(aware.candidates(query("ls -v -")!, 1).map(({ word }) => word)).not.toContain("-v")
+  expect(aware.candidates(query("npm run build | git checkout x ")!, 1)).toEqual(plain.candidates(query("npm run build | git checkout x ")!, 1))
+  expect(aware.candidates(query("npm run x bu")!, 1)).toEqual([])
+  expect(aware.candidates(query("git checkout ~/repo ma")!, 1)).toEqual([])
+  expect(aware.candidates(query("npm /tmp bu")!, 1)).toEqual([])
+  expect(aware.candidates(query('git "checkout" ~/repo ma')!, 1)).toEqual([])
+  const repeated = trained(["curl -H foo -H bar"])
+  const repeatAware = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  repeatAware.setPersonal(repeated.model.snapshot())
+  expect(repeatAware.candidates(query("curl -H foo -H -")!, 1)[0]?.word).toBe("-H")
+  expect(repeatAware.candidates(query("curl -H foo -H b")!, 1)).toEqual([])
+  const grep = trained(["grep -n foo", "grep -n bar"])
+  const grepAware = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  grepAware.setPersonal(grep.model.snapshot())
+  expect(grepAware.candidates(query("grep -n foo -")!, 1).map(({ word }) => word)).not.toContain("-n")
+})
+
+function aware(commands: string[]) {
+  const { model, predictor: plain } = trained(commands)
+  const predictor = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  predictor.setPersonal(model.snapshot())
+  const words = (source: WordPredictor, text: string) => source.candidates(query(text)!, 5).map(({ word }) => word)
+  return { model, on: (text: string) => words(predictor, text), off: (text: string) => words(plain, text) }
+}
+
+test("commandAwareShell separates commands when an operator touches a masked token", () => {
+  const { on, off } = aware(["npm run build", "git status"])
+  for (const text of ["cd ~/repo; npm run ", "sleep 5; npm run ", "cd ~/repo; npm run bu", "cd ~/repo&& npm run ", "(cd ~/repo; npm run ", "FOO=1 npm run "]) {
+    expect(off(text), text).toEqual(["build"])
+    expect(on(text), text).toEqual(["build"])
+  }
+  expect(on("cd ~/repo; gi")).toEqual(["git"])
+})
+
+test("commandAwareShell ignores operators that do not end a command", () => {
+  const { on } = aware(["npm run build", "git commit --amend"])
+  for (const text of ["git commit 2>&1 --a", "git commit &>log.txt --a", "git commit x\\;y --a", 'git commit -m "a; b" --a', "git commit \\\n -m x --a"]) {
+    expect(on(text), text).toEqual(["--amend"])
+  }
+})
+
+test("commandAwareShell looks past command wrappers", () => {
+  const { on } = aware(["npm run build", "sudo systemctl restart nginx", "git commit --amend"])
+  for (const text of ["sudo npm run ", "time npm run ", "if true; then npm run ", "env FOO=1 npm run ", "sudo -u root npm run "]) expect(on(text), text).toEqual(["build"])
+  expect(on("sudo systemctl restart ")).toEqual(["nginx"])
+  expect(on("sudo git commit -m x ")).toEqual(["--amend"])
+})
+
+test("commandAwareShell learns repeated flags across masked values", () => {
+  const { model, on } = aware(["docker run --env FOO=1 --env BAR=2 nginx", "docker run --publish 80:80 --publish 443:443", "podman run --label=a=1 --label=b=2", "podman run --label", "git log --max-count 5", "git log | git log --max-count 6"])
+  expect(on("docker run --env FOO=1 --e")).toEqual(["--env"])
+  expect(on("docker run --publish 80:80 --pu")).toEqual(["--publish"])
+  expect(on("podman run --label=a=1 --la")).toEqual(["--label"])
+  expect(on("git log --max-count 5 --m")).toEqual([])
+  expect(on("git log --max-count=5 --m")).toEqual([])
+  expect(model.snapshot().repeats?.map(([flag]) => flag).sort()).toEqual(["--env", "--label", "--publish"])
+  expect(new PersonalModel(model.snapshot(), shellGrammar).snapshot()).toEqual(model.snapshot())
+})
+
+test("repeated flags count once per command prompt, skip secrets and refresh the predictor", () => {
+  const model = new PersonalModel(undefined, shellGrammar)
+  model.observe([{ id: "1", text: "docker run --env A=1 --env B=2 --env C=3" }, { id: "2", text: "docker run --env=TOKEN=1 --env=B=2" }])
+  expect(model.snapshot().repeats).toEqual([["--env", 1]])
+  const predictor = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  const snapshot = model.snapshot()
+  predictor.setPersonal(snapshot)
+  expect(predictor.setPersonal(snapshot)).toBe(false)
+  expect(predictor.setPersonal({ ...snapshot, repeats: [["--env", 2]] })).toBe(true)
+  const plain = trained(["git status"]).model.snapshot()
+  expect("repeats" in plain).toBe(false)
+})
+
+test("commandAwareShell does not let used flags suppress the remaining ones", () => {
+  const { on } = aware([...Array(4).fill("git commit --amend"), "git commit --no-edit"])
+  expect(on("git commit --amend --")).toEqual(["--no-edit"])
+})
+
+test("commandAwareShell anchors survive inert operators when another command shares the flag prefix", () => {
+  const { on } = aware(["git commit --amend", ...Array(4).fill("git add --all")])
+  for (const text of ["git commit 2>&1 --a", "git commit &>log.txt --a", "git commit x\\;y --a", 'git commit -m "a; b" --a', "git commit \\\n -m x --a"]) {
+    expect(on(text)[0], text).toBe("--amend")
+  }
+})
+
+test("commandAwareShell pairs a subcommand across line continuations but not across masked arguments", () => {
+  const { on } = aware(["git checkout main", "cd foo bar"])
+  expect(on("git \\\n checkout ma")).toEqual(["main"])
+  expect(on("git checkout \\\n ma")).toEqual(["main"])
+  expect(on("cd ~/repo foo ba")).toEqual([])
+})
+
+test("repeated flags need two prompts, decay and never keep flag-shaped values", () => {
+  const command = "docker run --env A=1 --env B=2"
+  const once = new PersonalModel(undefined, shellGrammar)
+  once.observe([{ id: "1", text: command }, ...[2, 3].map((id) => ({ id: String(id), text: "docker run --env A=1" }))])
+  const predictor = new WordPredictor([], shellGrammar, 0, { commandAwareShell: true })
+  predictor.setPersonal(once.snapshot())
+  expect(predictor.candidates(query("docker run --env A=1 --e")!, 1)).toEqual([])
+  once.observe([{ id: "4", text: command }])
+  predictor.setPersonal(once.snapshot())
+  expect(predictor.candidates(query("docker run --env A=1 --e")!, 1)[0]?.word).toBe("--env")
+  const decayed = new PersonalModel({ ...once.snapshot(), words: [["docker", 200_000]], repeats: [["--env", 5], ["--rare", 1]] }, shellGrammar)
+  decayed.observe([{ id: "5", text: "docker ps" }])
+  expect(decayed.snapshot().repeats).toEqual([["--env", 2]])
+  const values = new PersonalModel(undefined, shellGrammar)
+  values.observe([{ id: "1", text: "tool -Zm9v= -Zm9v=" }, { id: "2", text: 'git commit -m "one\n--foo=1 --foo=2 --bar --bar"' }, { id: "3", text: "tool -e=A -e=B" }])
+  expect(values.snapshot().repeats).toEqual([["-e", 1]])
+})

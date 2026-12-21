@@ -133,3 +133,76 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
     testing.renderer.destroy()
   }
 })
+
+test("mounted phrase suggestions require Tab in acceptKeys", async () => {
+  const run = async (options: Record<string, unknown>, check: (state: { frame: string; editor: TextareaRenderable; accept: NonNullable<KeymapLayer["commands"]>[number]; acceptPhrase: NonNullable<KeymapLayer["commands"]>[number] | undefined }) => Promise<void>) => {
+    const testing = await createTestRenderer({ width: 60, height: 14 })
+    const model = new PersonalModel()
+    model.observe(Array.from({ length: 6 }, (_, index) => ({ id: `p${index}`, text: "please run the tests today" })))
+    const [learning, setLearning] = createStore({ snapshot: model.snapshot() })
+    const [shell, setShell] = createStore({ snapshot: model.snapshot() })
+    const [settings] = createStore({ enabled: true })
+    const layers: (() => KeymapLayer)[] = []
+    let footer!: (input: { sessionID?: string; mode: "normal"; showDetails: boolean }) => JSX.Element
+    let editor!: TextareaRenderable
+    const light = RGBA.fromHex("#dddddd")
+    const dark = RGBA.fromHex("#222222")
+    const context = {
+      options,
+      theme: { text: { base: light, muted: RGBA.fromHex("#888888"), selection: dark }, background: { raised: { base: dark }, selection: light } },
+      storage: { store: (key: string) =>
+        key === "settings" ? [settings, async () => {}]
+        : key === "shell" ? [shell, async (mutate: (draft: { snapshot: Snapshot }) => void) => { setShell(produce(mutate)) }]
+        : [learning, async (mutate: (draft: { snapshot: Snapshot }) => void) => { setLearning(produce(mutate)) }] },
+      data: { session: { list: () => [], message: { sync: async () => {}, list: () => [] } }, on: () => () => {} },
+      ui: {
+        router: { current: () => ({ type: "home" }) },
+        toast: { show: () => {} },
+        slot: (registration: { render: typeof footer }) => { footer = registration.render; return () => {} },
+      },
+      keymap: {
+        mode: { current: () => "base" },
+        shortcuts: (id: string) => ({ "quill.accept": ["Tab"], "quill.acceptPhrase": ["Tab"] } as Record<string, string[]>)[id] ?? [],
+        layer: (factory: () => KeymapLayer) => { layers.push(factory) },
+      },
+      renderer: testing.renderer,
+    } as unknown as Parameters<typeof plugin.setup>[0]
+    const dispose = await plugin.setup(context)
+    const Composer = () => <box height={7} paddingTop={4}>
+      <textarea ref={(node) => {
+        Object.defineProperty(node, "getClipboardText", { value: () => "", configurable: true })
+        editor = node
+      }} width={60} height={2} />
+      <box height={1}>{footer({ mode: "normal", showDetails: false })}</box>
+    </box>
+    try {
+      await render(() => <Composer />, testing.renderer)
+      editor.setText("please ru")
+      editor.gotoBufferEnd()
+      editor.focus()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      await testing.renderOnce()
+      const commands = layers.flatMap((layer) => layer().commands ?? [])
+      const accept = commands.find((command) => command.id === "quill.accept")!
+      const acceptPhrase = commands.find((command) => command.id === "quill.acceptPhrase")
+      await check({ frame: testing.captureCharFrame(), editor, accept, acceptPhrase })
+    } finally {
+      await dispose?.()
+      testing.renderer.destroy()
+    }
+  }
+  await run({ completePhrases: true, acceptKeys: ["right"] }, async ({ frame, editor, accept, acceptPhrase }) => {
+    expect(frame).toContain("please run")
+    expect(frame).not.toContain("run the tests")
+    expect(acceptPhrase).toBeUndefined()
+    expect(await accept.run?.()).toBeUndefined()
+    expect(editor.plainText).toBe("please run")
+  })
+  await run({ completePhrases: true }, async ({ frame, editor, accept, acceptPhrase }) => {
+    expect(frame).toContain("run the tests")
+    expect(accept.bind).toBe("right")
+    expect(acceptPhrase?.bind).toBe("tab")
+    expect(await acceptPhrase?.run?.()).toBeUndefined()
+    expect(editor.plainText).toBe("please run the tests")
+  })
+})

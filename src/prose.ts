@@ -15,6 +15,7 @@ const CODE_LINE = /^[ \t]*(?:[!$]|(?:const|let|var)\s+(?:[\w$]+\s*[=:;]|[{[])|fu
 
 export type Word = { text: string; start: number; end: number }
 export type CompletionQuery = { before: string; prefix: string; next: boolean; words?: readonly Word[] }
+export type Command = { words: Word[]; flags: string[] }
 export type Grammar = {
   prose: boolean
   normalize(word: string): string
@@ -23,6 +24,7 @@ export type Grammar = {
   mask(text: string): string
   words(text: string, masked?: string): Word[]
   sequences(text: string, masked?: string): Word[][]
+  commands?(text: string, words: readonly Word[]): Command[]
   wordEnd: RegExp
   boundary: RegExp
 }

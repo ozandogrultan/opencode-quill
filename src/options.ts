@@ -1,6 +1,21 @@
 import { isWord } from "./prose"
 
-export type Options = { enabled: boolean; completeAtLineEnd: boolean; completeShell: boolean; correctCasing: boolean; correctTypos: boolean; dictionary: string[]; minSuggestedWordLength: number; acceptKeys: string[]; dismissKeys: string[]; cycleNextKeys: string[]; cyclePreviousKeys: string[]; summonKeys: string[]; warnings: string[] }
+const experiments = ["completePhrases", "keyboardAware", "commandAwareShell", "boostRecent", "boostProject"] as const
+export type Options = Record<typeof experiments[number], boolean> & {
+  enabled: boolean
+  completeAtLineEnd: boolean
+  completeShell: boolean
+  correctCasing: boolean
+  correctTypos: boolean
+  dictionary: string[]
+  minSuggestedWordLength: number
+  acceptKeys: string[]
+  dismissKeys: string[]
+  cycleNextKeys: string[]
+  cyclePreviousKeys: string[]
+  summonKeys: string[]
+  warnings: string[]
+}
 
 function keys(value: unknown, fallback: string[], name: string): string[] {
   if (value === undefined) return fallback
@@ -32,6 +47,9 @@ function dictionary(value: unknown): string[] {
 }
 
 export function resolveOptions(input: Readonly<Record<string, unknown>>): Options {
+  for (const key of experiments) {
+    if (input[key] !== undefined && typeof input[key] !== "boolean") throw new Error(`Quill ${key} must be a boolean`)
+  }
   if (input.enabled !== undefined && typeof input.enabled !== "boolean") throw new Error("Quill enabled must be a boolean")
   if (input.completeAtLineEnd !== undefined && typeof input.completeAtLineEnd !== "boolean") throw new Error("Quill completeAtLineEnd must be a boolean")
   if (input.completeShell !== undefined && typeof input.completeShell !== "boolean") throw new Error("Quill completeShell must be a boolean")
@@ -66,10 +84,16 @@ export function resolveOptions(input: Readonly<Record<string, unknown>>): Option
   for (const name of Object.keys(defaults)) {
     if (!given.includes(name) && defaults[name].length && !bindings[name].length) warnings.push(`${name} left without keys: its defaults (${defaults[name].join(", ")}) are bound to other actions`)
   }
+  if (input.keyboardAware === true && input.correctTypos === false) warnings.push("keyboardAware has no effect while correctTypos is false")
   return {
     enabled: input.enabled !== false,
     completeAtLineEnd: input.completeAtLineEnd === true,
     completeShell: input.completeShell !== false,
+    completePhrases: input.completePhrases === true,
+    keyboardAware: input.keyboardAware === true,
+    commandAwareShell: input.commandAwareShell === true,
+    boostRecent: input.boostRecent === true,
+    boostProject: input.boostProject === true,
     correctCasing: input.correctCasing !== false,
     correctTypos: input.correctTypos !== false,
     dictionary: words,

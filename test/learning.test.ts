@@ -1,10 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test"
 import { createStore, produce, unwrap } from "solid-js/store"
-import { emptySnapshot, PersonalModel, type Snapshot } from "../src/predictor"
+import { emptySnapshot, PersonalModel, WordPredictor, type Snapshot } from "../src/predictor"
 import plugin from "../src/tui"
 
 type Message = { id: string; type: "user"; text: string; time?: { created: number } } | { id: string; type: "shell"; command: string; time: { created: number } }
-type SessionInfo = { id: string; parentID?: string; time: { updated: number } }
+type SessionInfo = { id: string; parentID?: string; projectID?: string; time: { updated: number } }
 type Layer = { commands?: { id?: string; run?: (input?: string) => unknown }[] }
 const cleanups: (() => void | Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -80,6 +80,63 @@ async function setup(sync: (sessionID: string) => Promise<void>, initialMessages
     },
   }
 }
+
+test("project boosts use only permitted prose for the active project and reset on clear", async () => {
+  const boosts = spyOn(WordPredictor.prototype, "setBoosts")
+  const gate = Promise.withResolvers<void>()
+  const sessions = ["session", "same", "other"].map((id) => ({ id, projectID: id === "other" ? "b" : "a", time: { updated: 1 } }))
+  try {
+    const fixture = await setup(() => gate.promise, [], undefined, "session", sessions, undefined, { boostProject: true })
+    for (const { id } of sessions) fixture.setSessionMessages(id, [
+      { type: "user", id: "p", text: id, time: { created: 1 } },
+      { type: "shell", id: "s", command: "git status", time: { created: 2 } },
+    ])
+    gate.resolve()
+    await settle()
+    const words = () => [...boosts.mock.calls.at(-1)![0].keys()].sort()
+    expect(words()).toEqual(["same", "session"])
+    await fixture.run("quill.toggle", "private on")
+    fixture.setSessionMessages("session", [{ type: "user", id: "hidden", text: "hidden", time: { created: Date.now() } }])
+    await fixture.run("quill.toggle", "private off")
+    await settle()
+    expect(words()).toEqual(["same", "session"])
+    await fixture.run("quill.toggle", "forget same")
+    expect(words()).toEqual(["session"])
+    await fixture.run("quill.clear")
+    expect(words()).toEqual([])
+  } finally {
+    boosts.mockRestore()
+  }
+})
+
+test("project boosts exclude the shared global project and recency boosts track newer permitted prompts", async () => {
+  const boosts = spyOn(WordPredictor.prototype, "setBoosts")
+  try {
+    const globalFixture = await setup(async () => {}, [{ type: "user", id: "p", text: "shared", time: { created: 1 } }], undefined, "session", [
+      { id: "session", projectID: "global", time: { updated: 1 } },
+    ], undefined, { boostProject: true })
+    await settle()
+    expect(boosts.mock.calls.at(-1)?.[0].size ?? 0).toBe(0)
+    await globalFixture.stop()
+
+    const recentFixture = await setup(async () => {}, [
+      { type: "user", id: "old", text: "older", time: { created: 1 } },
+      ...Array.from({ length: 16 }, (_, i) => ({ type: "user" as const, id: `m${i}`, text: "newer", time: { created: i + 2 } })),
+    ], undefined, "home", undefined, undefined, { boostRecent: true })
+    await settle()
+    const recentWords = () => [...(boosts.mock.calls.at(-1)?.[0].keys() ?? [])].sort()
+    expect(recentWords()).toEqual(["newer"])
+    await recentFixture.run("quill.toggle", "private on")
+    recentFixture.setMessages([{ type: "user", id: "secret", text: "secret", time: { created: Date.now() } }])
+    await recentFixture.run("quill.toggle", "private off")
+    await settle()
+    expect(recentWords()).toEqual(["newer"])
+    await recentFixture.run("quill.clear")
+    expect(recentWords()).toEqual([])
+  } finally {
+    boosts.mockRestore()
+  }
+})
 
 test("coalesces concurrent session events into one follow-up sync after an empty backfill", async () => {
   const first = Promise.withResolvers<void>()

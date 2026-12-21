@@ -33,7 +33,7 @@ test("commands fall through without an eligible suggestion", () => {
 })
 
 test("option parsing preserves host syntax and rejects invalid input", () => {
-  expect(resolveOptions({})).toEqual({ enabled: true, completeAtLineEnd: false, completeShell: true, correctCasing: true, correctTypos: true, dictionary: [], minSuggestedWordLength: 0, acceptKeys: ["tab", "right"], dismissKeys: ["escape"], cycleNextKeys: [], cyclePreviousKeys: [], summonKeys: [], warnings: [] })
+  expect(resolveOptions({})).toEqual({ enabled: true, completeAtLineEnd: false, completeShell: true, completePhrases: false, keyboardAware: false, commandAwareShell: false, boostRecent: false, boostProject: false, correctCasing: true, correctTypos: true, dictionary: [], minSuggestedWordLength: 0, acceptKeys: ["tab", "right"], dismissKeys: ["escape"], cycleNextKeys: [], cyclePreviousKeys: [], summonKeys: [], warnings: [] })
   expect(resolveOptions({ completeAtLineEnd: true }).completeAtLineEnd).toBe(true)
   expect(resolveOptions({ acceptKeys: [" ctrl+y ", "ctrl+y"] }).acceptKeys).toEqual(["ctrl+y"])
   for (const input of [{ enabled: "yes" }, { completeAtLineEnd: "yes" }, { completeAtLineEnd: 1 }, { acceptKeys: false }, { acceptKeys: [""] }, { dismissKeys: [1] }, { cycleNextKeys: "tab" }, { cyclePreviousKeys: [null] }]) {
@@ -180,4 +180,36 @@ test("parses private, shell clear, stats and word commands preserving argument c
   expect(parseQuillCommand("unignore Bar")).toEqual({ type: "unignore", word: "Bar" })
   expect(parseQuillCommand("add don’t")).toEqual({ type: "add", word: "don't" })
   for (const input of ["add", "add two words", "add a/b", "add /etc", "add 123", "forget", "ignore x/y", "unignore"]) expect(parseQuillCommand(input)).toEqual({ type: "invalid" })
+})
+
+test.each(["completePhrases", "keyboardAware", "boostProject", "boostRecent", "commandAwareShell"] as const)("validates %s as an opt-in boolean", (option) => {
+  expect(resolveOptions({})[option]).toBe(false)
+  expect(resolveOptions({ [option]: true })[option]).toBe(true)
+  expect(() => resolveOptions({ [option]: 1 })).toThrow(option)
+})
+
+test("warns when keyboardAware is enabled while correctTypos is disabled", () => {
+  expect(resolveOptions({ keyboardAware: true, correctTypos: false }).warnings).toEqual(["keyboardAware has no effect while correctTypos is false"])
+  expect(resolveOptions({ keyboardAware: true, correctTypos: true }).warnings).toEqual([])
+})
+
+test("phrase mode moves Tab to whole-phrase acceptance and keeps other keys on single-word acceptance", () => {
+  const calls: string[] = []
+  const suggestion = { visible: () => true, accept: () => { calls.push("word"); return true }, acceptPhrase: () => { calls.push("phrase"); return true }, dismiss: () => true, canCycle: () => false, cycle: () => false, summon: () => false, pickerVisible: () => false }
+  const commands = completionLayer(resolveOptions({ completePhrases: true }), () => suggestion).commands!
+  expect(commands.filter((command) => command.id).map((command) => [command.id, command.bind])).toEqual([["quill.accept", "right"], ["quill.acceptPhrase", "tab"], ["quill.dismiss", "escape"], ["quill.next", undefined], ["quill.previous", undefined], ["quill.summon", undefined]])
+  for (const id of ["quill.accept", "quill.acceptPhrase"]) expect(commands.find((command) => command.id === id)!.run()).toBeUndefined()
+  expect(calls).toEqual(["word", "phrase"])
+})
+
+test("phrase mode without Tab in acceptKeys adds no phrase command, and the default layer is unchanged", () => {
+  const custom = completionLayer(resolveOptions({ completePhrases: true, acceptKeys: ["ctrl+y"] }), () => undefined).commands!
+  expect(custom.some((command) => command.id === "quill.acceptPhrase")).toBe(false)
+  expect(custom.find((command) => command.id === "quill.accept")!.bind).toBe("ctrl+y")
+  const tabOnly = completionLayer(resolveOptions({ completePhrases: true, acceptKeys: ["tab"] }), () => undefined).commands!
+  expect(tabOnly.find((command) => command.id === "quill.accept")!.bind).toBe(false)
+  expect(tabOnly.find((command) => command.id === "quill.acceptPhrase")!.bind).toBe("tab")
+  const off = completionLayer(resolveOptions({}), () => undefined).commands!
+  expect(off.some((command) => command.id === "quill.acceptPhrase")).toBe(false)
+  expect(off.find((command) => command.id === "quill.accept")!.bind).toBe("tab,right")
 })

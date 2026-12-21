@@ -202,12 +202,63 @@ Restart OpenCode after editing `cli.json`.
 | `dictionary` | `string[]` | `[]` | Prose words to suggest without training, for example `["OpenCode", "PostgreSQL"]`. |
 | `correctTypos` | `boolean` | `true` | Allow spelling, missing-apostrophe and previous-word context repairs in prose. |
 | `correctCasing` | `boolean` | `true` | Use learned capitalization and allow prose completions to change the case of typed letters. |
+| `completePhrases` | `boolean` | `false` | Offer up to two extra prose words. Tab accepts the displayed phrase and Right accepts one word. |
+| `keyboardAware` | `boolean` | `false` | Favor adjacent QWERTY keys when ranking single-letter substitutions. Requires `correctTypos`. |
+| `boostRecent` | `boolean` | `false` | Favor vocabulary from the 16 most recent eligible prompts, with more weight on newer prompts. |
+| `boostProject` | `boolean` | `false` | Favor vocabulary from the active session's OpenCode project. |
+| `commandAwareShell` | `boolean` | `false` | Use command and subcommand history for flags after intervening arguments; avoid repeating flags unless they were learned as repeatable. |
 | `minSuggestedWordLength` | `number` | `0` | Minimum number of characters in a suggested word, for both prose and shell suggestions; `0` allows any length. |
 | `acceptKeys` | `string[]` | `["tab", "right"]` | Keys that accept and insert the active word suggestion. |
 | `dismissKeys` | `string[]` | `["escape"]` | Keys that dismiss the visible suggestion without inserting. |
 | `cycleNextKeys` | `string[]` | `[]` | Opt-in keys to select the next alternative and open the picker, for example `["alt+n"]`. |
 | `cyclePreviousKeys` | `string[]` | `[]` | Opt-in keys to select the previous alternative and open the picker, for example `["alt+p"]`. |
 | `summonKeys` | `string[]` | `[]` | Opt-in keys to open the picker or summon candidates on demand, for example `["ctrl+y"]`. |
+
+### Experimental suggestions
+
+Each experiment can be enabled independently. For example:
+
+```json
+{
+  "completePhrases": true,
+  "boostProject": true
+}
+```
+
+With `completePhrases`, typing `please ru` can display `n the tests`.
+Tab inserts the displayed text in one undo step. Right and other configured
+accept keys insert only `n`. Phrases require Tab in `acceptKeys` and appear
+only on the first automatic suggestion at the end of a draft without chips.
+The first word needs 0.7 confidence. Each extra word needs 0.85 confidence
+and at least three observations after the preceding word. Extra words that
+do not fit are omitted. All-caps typing such as `PLEASE RU` does not add
+mixed-case phrase tails. Corrections, the picker and shell mode stay single-word.
+
+The vocabulary boosts use an in-memory window of the 64 newest dated prose
+prompts available from learning and backfill. Each word counts once per
+prompt. Combined boosts can at most double a known word's prefix score.
+They reorder only prose prefix completions that already pass the confidence
+gates, so a boost never hides a suggestion;
+typo, next-word and shell suggestions are unaffected. Private periods, large
+pastes and masked text are excluded. The project boost applies only on session
+routes with a project ID other than OpenCode's shared global project, never in
+the home composer. The underlying vocabulary remains shared across projects.
+No extra data is written to disk.
+
+Shell ranking uses previously learned command and subcommand sequences.
+After intervening arguments it only adds flags, avoiding duplicate arguments
+or sibling subcommands. For example, after learning `git commit --amend`,
+Quill can suggest `--amend` after `git commit -m message`. A flag already
+present in the command is skipped unless at least two learned commands repeat
+it (for example `docker run --env A=1 --env B=2`). Only the names of repeated
+flags are stored, never their values. Leading words such as `sudo`, `time`,
+`env` and `then` are not treated as the command; when options follow them,
+ranking works as if the option were off. Commands learned by earlier versions
+are not read again, so a flag may need two new commands before it can repeat.
+Arguments beyond the subcommand are not suggested. This is a heuristic;
+commands are never executed to discover flags.
+
+### Line endings and alternatives
 
 `completeAtLineEnd` uses prose context only up to the cursor while checking
 code and attachment ranges across the full draft. It inserts only missing
@@ -387,7 +438,7 @@ state directory (`$XDG_STATE_HOME` when set, otherwise `~/.local/state`):
 
 Settings include the toggles, private period timestamps, manually added
 dictionary words and ignored words. The learned models hold word, bigram,
-trigram and word-casing counts plus
+trigram and word-casing counts, counts of repeated shell flag names, plus
 processed message IDs. These include local one-to-three-word fragments from
 your prose, so the model can reveal parts of your prompts. Quill does not store
 raw prompts or full message bodies. These files stay on your machine and are
@@ -415,9 +466,37 @@ bun run bench       # Synthetic performance benchmarks, no personal history
 ```
 
 The benchmark reports median and 95th-percentile times for startup, learning,
-serialization, indexing, prediction and redraws. Startup uses eight simulated
-sessions and in-memory storage. Redraws use the OpenTUI test renderer.
+serialization, indexing, prediction, phrase-tail generation and redraws.
+Startup uses eight simulated sessions and in-memory storage. Redraws use the
+OpenTUI test renderer.
 Compare repeated runs on the same machine with the same Bun version.
+
+Replay the fixed synthetic corpus with default and experimental ranking:
+
+```sh
+bun run eval --prompts test/fixtures/synthetic.json --online --phrases
+bun run eval --prompts test/fixtures/synthetic.json --online --phrases --experimental
+bun run eval --prompts test/fixtures/synthetic.json --online --phrases --experimental=keyboardAware,boostProject
+bun run eval --prompts test/fixtures/synthetic.json --online --phrases --experimental=commandAwareShell
+```
+
+`--experimental=<comma-separated names>` enables individual features;
+`--experimental` and `--experimental=all` enable all four ranking features.
+The `inline` row measures the phrase policy assuming enough horizontal space
+and Right for a wrong tail. The `inline-tab` row models a Tab-habitual user,
+charging deletions for a wrong extra tail while keeping the correct first word.
+The numeric rows explore other confidence thresholds. Shell output reports
+trailing-space suggestions after complete commands and how many duplicate an
+earlier token. Phrase rows are prose-only; shell stays single-word. The synthetic replay
+uses file order for recency and fixture project labels. It does not read
+your OpenCode history. Database replay reads `project_id` from `session_v2`
+when present and excludes the global project; older frozen files have no
+project labels.
+
+The synthetic fixture is deliberately small and synthetic; treat metric
+changes as smoke checks, not evidence that an experiment helps everyone.
+Use `--per-prompt` plus `--bootstrap` on your own frozen history for a paired
+comparison.
 
 ## More OpenCode plugins
 

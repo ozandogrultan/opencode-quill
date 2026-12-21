@@ -998,3 +998,173 @@ test("a replacement with no net gain saves nothing but still counts as accepted"
   expect(fixture.ghost.accept()).toBe(true)
   expect(usage).toEqual({ shown: 1, accepted: 1, saved: 0 })
 })
+
+async function phraseSetup(text: string, width = 60, phrases = true, usage?: () => Usage | undefined) {
+  const testing = await createTestRenderer({ width, height: 8 })
+  cleanups.push(() => testing.renderer.destroy())
+  const parent = new BoxRenderable(testing.renderer, { id: "composer", width, height: 4, paddingLeft: 2, paddingTop: 1 })
+  const editor = new TextareaRenderable(testing.renderer, { id: "input", width: "100%", height: 2, wrapMode: "word" })
+  parent.add(editor)
+  testing.renderer.root.add(parent)
+  editor.setText(text)
+  editor.gotoBufferEnd()
+  editor.focus()
+  const view: Composer = { editor, normal: true, focused: editor, mode: "base", selected: false, enabled: true }
+  const predictor = new WordPredictor([])
+  const model = new PersonalModel()
+  model.observe(Array.from({ length: 6 }, (_, index) => ({ id: String(index), text: "please run the tests today" })))
+  predictor.setPersonal(model.snapshot())
+  const ghost = new ComposerGhost(editor, predictor, () => view, () => RGBA.fromHex("#888888"), testing.renderer, false, undefined, undefined, usage, phrases)
+  cleanups.push(() => ghost.dispose())
+  await testing.renderOnce()
+  return { ...testing, editor, ghost, view, predictor }
+}
+
+test("phrase mode paints up to two confident extra words, Right takes one word and acceptPhrase takes all", async () => {
+  const off = await phraseSetup("please ru", 60, false)
+  expect(off.captureCharFrame()).toContain("please run")
+  expect(off.captureCharFrame()).not.toContain("please run the")
+  const word = await phraseSetup("please ru")
+  expect(word.captureCharFrame()).toContain("please run the tests")
+  expect(word.ghost.accept()).toBe(true)
+  expect(word.editor.plainText).toBe("please run")
+  const phrase = await phraseSetup("please ru")
+  expect(phrase.ghost.acceptPhrase()).toBe(true)
+  expect(phrase.editor.plainText).toBe("please run the tests")
+  expect(phrase.editor.undo()).toBe(true)
+  expect(phrase.editor.plainText).toBe("please ru")
+})
+
+test("phrase mode counts one acceptance with every inserted character", async () => {
+  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const fixture = await phraseSetup("please ru", 60, true, () => usage)
+  expect(fixture.ghost.acceptPhrase()).toBe(true)
+  expect(usage).toEqual({ shown: 1, accepted: 1, saved: "n the tests".length - 1 })
+})
+
+test("phrase mode falls back to fewer words when the whole phrase does not fit", async () => {
+  const fixture = await phraseSetup("please ru", 17)
+  const frame = fixture.captureCharFrame()
+  expect(frame).toContain("please run the")
+  expect(frame).not.toContain("tests")
+  expect(fixture.ghost.acceptPhrase()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run the")
+})
+
+test("phrase acceptance never inserts text that is no longer visible after a resize", async () => {
+  const fixture = await phraseSetup("please ru")
+  expect(fixture.captureCharFrame()).toContain("please run the tests")
+  fixture.renderer.resize(17, 8)
+  expect(fixture.ghost.acceptPhrase()).toBe(true)
+  expect(fixture.editor.plainText).not.toContain("tests")
+})
+
+test("phrase mode stays out of shell, replacement, marked, cycling and summoned suggestions", async () => {
+  const shell = await phraseSetup("please ru")
+  shell.view.shell = true
+  await shell.renderOnce()
+  expect(shell.captureCharFrame()).not.toContain("run the")
+  expect(shell.ghost.acceptPhrase()).toBe(true)
+  expect(shell.editor.plainText).toBe("please run")
+  const marked = await phraseSetup("please ru")
+  const start = marked.editor.editBuffer.measureText("please ru")
+  marked.editor.extmarks.create({ start, end: start, virtual: true })
+  await marked.renderOnce()
+  expect(marked.ghost.visible()).toBe(true)
+  expect(marked.captureCharFrame()).toContain("please run")
+  expect(marked.captureCharFrame()).not.toContain("run the")
+  expect(marked.ghost.acceptPhrase()).toBe(true)
+  expect(marked.editor.plainText).toBe("please run")
+  const summoned = await phraseSetup("please ru")
+  summoned.ghost.dismiss()
+  expect(summoned.ghost.summon()).toBe(true)
+  await summoned.renderOnce()
+  expect(summoned.captureCharFrame()).toContain("please run")
+  expect(summoned.captureCharFrame()).not.toContain("run the")
+  expect(summoned.ghost.acceptPhrase()).toBe(true)
+  expect(summoned.editor.plainText).toBe("please run")
+})
+
+test("phrase mode never extends a replacement or a cycled alternative", async () => {
+  const typo = await phraseSetup("please rnu")
+  expect(typo.captureCharFrame()).not.toContain("the tests")
+  expect(typo.ghost.acceptPhrase()).toBe(true)
+  expect(typo.editor.plainText).not.toContain("the tests")
+  const testing = await createTestRenderer({ width: 60, height: 8 })
+  cleanups.push(() => testing.renderer.destroy())
+  const parent = new BoxRenderable(testing.renderer, { id: "composer", width: 60, height: 4, paddingLeft: 2, paddingTop: 1 })
+  const editor = new TextareaRenderable(testing.renderer, { id: "input", width: "100%", height: 2, wrapMode: "word" })
+  parent.add(editor)
+  testing.renderer.root.add(parent)
+  editor.setText("please ru")
+  editor.gotoBufferEnd()
+  editor.focus()
+  const view: Composer = { editor, normal: true, focused: editor, mode: "base", selected: false, enabled: true }
+  const model = new PersonalModel()
+  model.observe([
+    ...Array.from({ length: 8 }, (_, index) => ({ id: `a${index}`, text: "please run the tests today" })),
+    ...Array.from({ length: 6 }, (_, index) => ({ id: `b${index}`, text: "please rule" })),
+  ])
+  const predictor = new WordPredictor([])
+  predictor.setPersonal(model.snapshot())
+  const real = predictor.candidates.bind(predictor)
+  const candidates = spyOn(predictor, "candidates").mockImplementation((query, limit, summoned, allow) =>
+    query.prefix === "ru" && !query.next
+      ? [{ word: "run", suffix: "n", confidence: 0.9 }, { word: "rule", suffix: "le", confidence: 0.8 }]
+      : real(query, limit, summoned, allow))
+  cleanups.push(() => candidates.mockRestore())
+  const ghost = new ComposerGhost(editor, predictor, () => view, () => RGBA.fromHex("#888888"), testing.renderer, false, undefined, undefined, undefined, true)
+  cleanups.push(() => ghost.dispose())
+  await testing.renderOnce()
+  expect(testing.captureCharFrame()).toContain("run the tests")
+  expect(ghost.canCycle()).toBe(true)
+  expect(ghost.cycle(1)).toBe(true)
+  await testing.renderOnce()
+  expect(testing.captureCharFrame()).toContain("please rule")
+  expect(testing.captureCharFrame()).not.toContain("the tests")
+  expect(ghost.acceptPhrase()).toBe(true)
+  expect(editor.plainText).toBe("please rule")
+})
+
+test("phrase mode stays silent for all-caps prefixes and continuations", async () => {
+  for (const text of ["PLEASE RU", "PLEASE ", "please RU", "PLEASE R", "THIS IS A PLEASE R", "PLEASE A R"]) {
+    const fixture = await phraseSetup(text)
+    expect(fixture.captureCharFrame(), text).not.toContain("the tests")
+    if (fixture.ghost.visible()) {
+      expect(fixture.ghost.acceptPhrase()).toBe(true)
+      expect(fixture.editor.plainText, text).not.toContain("the tests")
+    }
+  }
+  const normal = await phraseSetup("I please ru")
+  expect(normal.captureCharFrame()).toContain("run the tests")
+})
+
+test("phrase mode does not extend a completion in the middle of a draft", async () => {
+  const testing = await createTestRenderer({ width: 60, height: 8 })
+  cleanups.push(() => testing.renderer.destroy())
+  const parent = new BoxRenderable(testing.renderer, { id: "composer", width: 60, height: 4, paddingLeft: 2, paddingTop: 1 })
+  const editor = new TextareaRenderable(testing.renderer, { id: "input", width: "100%", height: 2, wrapMode: "word" })
+  parent.add(editor)
+  testing.renderer.root.add(parent)
+  editor.setText("please ru\nand more")
+  editor.editBuffer.setCursor(0, "please ru".length)
+  editor.focus()
+  const view: Composer = { editor, normal: true, focused: editor, mode: "base", selected: false, enabled: true }
+  const model = new PersonalModel()
+  model.observe(Array.from({ length: 6 }, (_, index) => ({ id: String(index), text: "please run the tests today" })))
+  const predictor = new WordPredictor([])
+  predictor.setPersonal(model.snapshot())
+  const ghost = new ComposerGhost(editor, predictor, () => view, () => RGBA.fromHex("#888888"), testing.renderer, true, undefined, undefined, undefined, true)
+  cleanups.push(() => ghost.dispose())
+  await testing.renderOnce()
+  expect(testing.captureCharFrame()).toContain("please run")
+  expect(testing.captureCharFrame()).not.toContain("the tests")
+  expect(ghost.acceptPhrase()).toBe(true)
+  expect(editor.plainText).toBe("please run\nand more")
+})
+
+test("phrase mode is off by default and leaves single-word acceptance untouched", async () => {
+  const fixture = await phraseSetup("please ru", 60, false)
+  expect(fixture.ghost.acceptPhrase()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run")
+})

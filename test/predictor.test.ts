@@ -1037,3 +1037,69 @@ test("forgetWord removes a word, its contexts and forms without mutating the inp
   expect(result.clearedAt).toBe(7)
   expect(forgetWord(emptySnapshot(), "x")).toEqual(emptySnapshot())
 })
+
+test("keyboardAware favors adjacent QWERTY substitutions without changing the default", () => {
+  const prior = [{ word: "bored", count: 10 }, { word: "bared", count: 10 }]
+  const q = { before: "", prefix: "bired", next: false }
+  expect(new WordPredictor(prior).candidates(q)).toEqual([])
+  expect(new WordPredictor(prior, undefined, 0, { keyboardAware: true }).candidates(q)[0]).toMatchObject({ word: "bored", replace: 5 })
+  expect(new WordPredictor(prior, undefined, 0, { keyboardAware: true }).candidates({ before: "", prefix: "bz", next: false })).toEqual([])
+})
+
+test("support returns the learned bigram count", () => {
+  const model = new PersonalModel()
+  model.observe([1, 2, 3].map((id) => ({ id: String(id), text: "good morning" })))
+  const predictor = new WordPredictor([])
+  predictor.setPersonal(model.snapshot())
+  expect(predictor.support("good", "morning")).toBe(3)
+  expect(predictor.support("good", "evening")).toBe(0)
+  expect(predictor.support("", "morning")).toBe(0)
+})
+
+test("setBoosts multiplies known prose prefix completions only and bumps the revision on change", () => {
+  const prior = [{ word: "alpha", count: 10 }, { word: "alpine", count: 11 }, { word: "zebra", count: 10 }, { word: "zebu", count: 11 }]
+  const predictor = new WordPredictor(prior, undefined, 0, { correctTypos: true })
+  const q = (prefix: string) => ({ before: "", prefix, next: false })
+  const top = (prefix: string) => predictor.candidates(q(prefix), 1, true)[0]?.word
+  expect(top("al")).toBe("alpine")
+  const revision = predictor.modelRevision
+  expect(predictor.setBoosts(new Map([["alpha", 1.5], ["nothere", 2], ["alpine", 1], ["bad", Number.NaN]]))).toBe(true)
+  expect(predictor.modelRevision).toBe(revision + 1)
+  expect(top("al")).toBe("alpha")
+  expect(predictor.setBoosts(new Map([["nothere", 2], ["alpha", 1.5], ["alpine", 1]]))).toBe(false)
+  expect(predictor.modelRevision).toBe(revision + 1)
+  expect(predictor.setBoosts(new Map([["alpha", 9], ["nothere", 2]]))).toBe(true)
+  expect(predictor.setBoosts(new Map([["alpha", 2], ["nothere", 2]]))).toBe(false)
+  expect(predictor.setBoosts(new Map())).toBe(true)
+  expect(top("al")).toBe("alpine")
+  const map = new Map([["zebra", 2]])
+  predictor.setBoosts(map)
+  map.set("zebu", 2)
+  expect(top("ze")).toBe("zebra")
+  expect(predictor.setBoosts(new Map([["zebra", 2]]))).toBe(false)
+})
+
+test("boosts reorder qualifying completions without hiding them or allowing weak ones", () => {
+  const predictor = new WordPredictor([{ word: "help", count: 60 }, { word: "hello", count: 25 }, { word: "helmet", count: 15 }])
+  const list = (limit: number) => predictor.candidates({ before: "", prefix: "hel", next: false }, limit).map(({ word }) => word)
+  expect(list(1)).toEqual(["help"])
+  predictor.setBoosts(new Map([["hello", 2], ["helmet", 2]]))
+  expect(list(1)).toEqual(["help"])
+  const close = new WordPredictor([{ word: "help", count: 55 }, { word: "hello", count: 45 }])
+  close.setBoosts(new Map([["hello", 2]]))
+  expect(close.candidates({ before: "", prefix: "hel", next: false }, 1).map(({ word }) => word)).toEqual(["hello"])
+  const formal = new WordPredictor([{ word: "formal", count: 50 }, { word: "format", count: 20 }, { word: "formed", count: 30 }, { word: "from", count: 5000 }])
+  const before = formal.candidates({ before: "", prefix: "form", next: false }, 1)
+  expect(before[0].word).toBe("formal")
+  formal.setBoosts(new Map([["format", 2], ["formed", 1.9]]))
+  expect(formal.candidates({ before: "", prefix: "form", next: false }, 1)[0]?.replace).toBeUndefined()
+  expect(formal.candidates({ before: "", prefix: "form", next: false }, 1)).toHaveLength(1)
+})
+
+test("a boosted word below the confidence gate neither wins nor hides the qualifying word", () => {
+  const predictor = new WordPredictor([{ word: "formal", count: 40 }, { word: "formed", count: 28 }, { word: "formic", count: 16 }, { word: "formyl", count: 16 }, { word: "from", count: 5000 }])
+  predictor.setBoosts(new Map([["formed", 2]]))
+  const [first] = predictor.candidates({ before: "", prefix: "form", next: false }, 1)
+  expect(first.word).toBe("formal")
+  expect(first.replace).toBeUndefined()
+})

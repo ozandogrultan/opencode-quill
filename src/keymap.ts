@@ -1,13 +1,16 @@
 import type { KeymapLayer } from "@opencode/plugin/tui/context"
 import type { Options } from "./options"
 
-type Suggestion = { visible(): boolean; accept(): boolean; dismiss(): boolean; canCycle(): boolean; cycle(direction: 1 | -1): boolean; summon(): boolean; pickerVisible(): boolean }
+type Suggestion = { visible(): boolean; accept(): boolean; acceptPhrase?(): boolean; dismiss(): boolean; canCycle(): boolean; cycle(direction: 1 | -1): boolean; summon(): boolean; pickerVisible(): boolean }
 
 export function displayShortcut(shortcuts: readonly string[]): string | undefined {
   return shortcuts.map((key) => key.trim()).find((key) => key && !/[\u0000-\u001f\u007f-\u009f]/u.test(key))
 }
 
 export function completionLayer(options: Options, suggestion: () => Suggestion | undefined): KeymapLayer {
+  const phrases = options.completePhrases
+  const phraseKeys = phrases ? options.acceptKeys.filter((key) => key.toLowerCase() === "tab") : []
+  const wordKeys = phraseKeys.length ? options.acceptKeys.filter((key) => key.toLowerCase() !== "tab") : options.acceptKeys
   return {
     mode: "base",
     priority: 2,
@@ -15,10 +18,20 @@ export function completionLayer(options: Options, suggestion: () => Suggestion |
       {
         id: "quill.accept",
         title: "Accept word suggestion",
-        bind: options.acceptKeys.length ? options.acceptKeys.join(",") : false,
+        bind: wordKeys.length ? wordKeys.join(",") : false,
         enabled: () => suggestion()?.visible() === true,
         run: () => suggestion()?.accept() ? undefined : false,
       },
+      ...(phraseKeys.length ? [{
+        id: "quill.acceptPhrase",
+        title: "Accept phrase suggestion",
+        bind: phraseKeys.join(","),
+        enabled: () => suggestion()?.visible() === true,
+        run: () => {
+          const current = suggestion()
+          return (current?.acceptPhrase ? current.acceptPhrase() : current?.accept()) ? undefined : false
+        },
+      }] : []),
       {
         id: "quill.dismiss",
         title: "Dismiss word suggestion",
