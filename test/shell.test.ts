@@ -36,7 +36,19 @@ test("commands that look like they carry secrets are never learned or completed"
     "openssl enc -pass pass:hunter2", "sshpass -p hunter2 ssh host", "docker login -p hunter2", "redis-cli -a hunter2", "zip -P hunter2 a.zip f",
     "openssl enc -aes256 -k hunter2 -in f", "echo hunter2 | sudo -S ls", "echo hunter2 | sudo --stdin ls", "az login --key hunter2", "az storage blob list --account-key hunter2", "stripe --api-key=hunter2 get",
     "echo hunter2 | sudo -kS ls", "echo hunter2 | sudo -Sk ls", "echo hunter2 | sudo -iS", "echo hunter2 | sudo -u root -S ls", "unzip -P hunter2 f.zip", "ssh-keygen -N hunter2 -f k",
-    "7z a -phunter2 x.7z f", "rar a -hphunter2 x f", "unrar x -phunter2 x", "mongo -u a -p hunter2", "vault login hunter2"]) {
+    "7z a -phunter2 x.7z f", "rar a -hphunter2 x f", "unrar x -phunter2 x", "mongo -u a -p hunter2", "vault login hunter2",
+    "redis-cli --pass hunter2 ping", "docker login -psunflower", "http --auth admin:sunflower example.com",
+    "curl -su admin:sunflower https://example.com", "curl -U admin:sunflower https://example.com",
+    "curl --proxy-user admin:sunflower https://example.com", "docker --context prod login -psunflower",
+    "curl -s \\\n-u admin:sunflower host", "curl -E client.pem:sunflower host", "curl --cert client.pem:sunflower host",
+    "curl -sE client.pem:sunflower host", "zip -Psunflower backup.zip file", "zip -rP sunflower backup.zip dir",
+    "ssh-keygen -p -P sunflower -f id_rsa", "curl -s --us\\\ner admin:sunflower host",
+    "curl -d \"first\nlast\" -u admin:sunflower host", "curl \"--user\" admin:sunflower host",
+    "ssh-keygen -qN sunflower -f id_rsa", "redis-cli \"AUTH\" sunflower", "curl -u admin\\ user:sunflower host",
+    "ssh-keygen -N \"\"sunflower", "redis-cli \\AUTH sunflower", "curl -u \"admin user:\"sunflower host",
+    "mysql -Bpsunflower db", "redis-cli A\"\"UTH sunflower", "redis-cli A$'\\x55'TH sunflower",
+    "7zz a -psunflower backup.7z docs", "rabbitmqctl authenticate_user alice sunflower",
+    "mysqlsh -psunflower"]) {
     expect(words(command)).toEqual([])
     expect(query(command + " ")).toBeUndefined()
   }
@@ -56,6 +68,74 @@ test("commands that look like they carry secrets are never learned or completed"
   expect(words("ssh-keygen -t ed25519 -N '' -C me")).toEqual(["ssh-keygen", "-t", "ed25519", "-N", "-C", "me"])
   expect(words("mongo --help")).toEqual(["mongo", "--help"])
   expect(words("mysql -P3306 db")).toEqual(["mysql", "-P3306", "db"])
+})
+
+test("password flags never reach the model snapshot", () => {
+  for (const command of [
+    "redis-cli --pass hunter2 ping", "docker login -psunflower", "http --auth admin:sunflower example.com",
+    "curl -su admin:sunflower https://example.com", "curl -U admin:sunflower https://example.com",
+    "curl --proxy-user admin:sunflower https://example.com", "docker --context prod login -psunflower",
+    "curl -s \\\n-u admin:sunflower host", "curl -E client.pem:sunflower host", "curl --cert client.pem:sunflower host",
+    "curl -sE client.pem:sunflower host", "zip -Psunflower backup.zip file", "zip -rP sunflower backup.zip dir",
+    "ssh-keygen -p -P sunflower -f id_rsa", "curl -s --us\\\ner admin:sunflower host",
+    "curl -d \"first\nlast\" -u admin:sunflower host", "curl \"--user\" admin:sunflower host",
+    "ssh-keygen -qN sunflower -f id_rsa", "redis-cli \"AUTH\" sunflower", "curl -u admin\\ user:sunflower host",
+    "ssh-keygen -N \"\"sunflower", "redis-cli \\AUTH sunflower", "curl -u \"admin user:\"sunflower host",
+    "mysql -Bpsunflower db", "redis-cli A\"\"UTH sunflower", "redis-cli A$'\\x55'TH sunflower",
+    "7zz a -psunflower backup.7z docs", "rabbitmqctl authenticate_user alice sunflower",
+    "mysqlsh -psunflower",
+  ]) {
+    const snapshot = JSON.stringify(trained([command]).model.snapshot())
+    expect(snapshot, command).not.toContain("hunter2")
+    expect(snapshot, command).not.toContain("sunflower")
+  }
+})
+
+test("multiline quoted strings are masked completely", () => {
+  for (const [command, expected] of [
+    ["echo \"first\nsunflower\nlast\"", ["echo"]],
+    ["printf 'first\nsunflower\nlast\n'", ["printf"]],
+  ] as const) {
+    expect(words(command)).toEqual([...expected])
+    const snapshot = JSON.stringify(trained([command]).model.snapshot())
+    expect(snapshot).not.toContain("sunflower")
+    expect(snapshot).not.toContain("last")
+  }
+})
+
+test("escaped quotes outside strings do not hide quoted spans", () => {
+  const command = 'echo \\"hello\\" "first sunflower last"'
+  expect(words(command)).toEqual(["echo"])
+  const snapshot = JSON.stringify(trained([command]).model.snapshot())
+  expect(snapshot).not.toContain("sunflower")
+  expect(snapshot).not.toContain("last")
+})
+
+test("nested quoted substitutions are masked completely", () => {
+  const command = 'echo "$(echo "first sunflower last")"'
+  expect(words(command)).toEqual(["echo"])
+  const snapshot = JSON.stringify(trained([command]).model.snapshot())
+  expect(snapshot).not.toContain("sunflower")
+  expect(snapshot).not.toContain("last")
+})
+
+test("escaped spaces keep argument boundaries", () => {
+  const command = "FOO=first\\ sunflower make build"
+  expect(words(command)).toEqual(["make", "build"])
+  expect(JSON.stringify(trained([command]).model.snapshot())).not.toContain("sunflower")
+})
+
+test("expansions adjacent to words keep the whole assignment masked", () => {
+  for (const command of ['FOO="$HOME"sunflower make build', "FOO=${HOME}sunflower make build"]) {
+    expect(words(command)).toEqual(["make", "build"])
+    expect(JSON.stringify(trained([command]).model.snapshot())).not.toContain("sunflower")
+  }
+})
+
+test("ANSI-C quoted strings are masked completely", () => {
+  const command = "echo $'don\\'t sunflower today'"
+  expect(words(command)).toEqual(["echo"])
+  expect(JSON.stringify(trained([command]).model.snapshot())).not.toContain("sunflower")
 })
 
 test("positional credentials never reach the shell vocabulary or open a completion", () => {
@@ -347,4 +427,26 @@ test("repeated flags need two prompts, decay and never keep flag-shaped values",
   const values = new PersonalModel(undefined, shellGrammar)
   values.observe([{ id: "1", text: "tool -Zm9v= -Zm9v=" }, { id: "2", text: 'git commit -m "one\n--foo=1 --foo=2 --bar --bar"' }, { id: "3", text: "tool -e=A -e=B" }])
   expect(values.snapshot().repeats).toEqual([["-e", 1]])
+})
+
+test("credential indicators inside quotes and expansions still mask the whole command", () => {
+  for (const text of ["echo sunflower >${SECRET_FILE}", "bash -c 'redis-cli AUTH \"$1\"' _ sunflower", "echo sunflower | sh -c 'sudo -S ls'"]) {
+    expect(words(text)).toEqual([])
+  }
+})
+
+test("container logins with a password are masked without rescanning repeated commands", () => {
+  for (const text of ["docker login -psunflower", "docker --context prod login -u me -p sunflower", "podman login -p sunflower host"]) {
+    expect(words(text)).toEqual([])
+  }
+  expect(words("docker login host")).toEqual(["docker", "login", "host"])
+  expect(words("docker run -p web")).toEqual(["docker", "run", "-p", "web"])
+  const long = "docker login ".repeat(600)
+  const start = performance.now()
+  maskShell(long)
+  expect(performance.now() - start).toBeLessThan(150)
+})
+
+test("ordinary commands after a nested database client are still learned", () => {
+  expect(words("echo $(mysqlsh --version) && git apply -p1 patch")).toEqual(["echo", "git", "apply", "-p1", "patch"])
 })

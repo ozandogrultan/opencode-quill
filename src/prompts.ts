@@ -13,6 +13,35 @@ const PROSE = /^[\p{L}\p{M} \t'’\-–—.,:!?"“”‘’…]+$/u
 const TOKEN_EDGE = /^['’.,:!?"“”‘’…]+|['’.,:!?"“”‘’…]+$/gu
 const TOKEN_WORD = /^[\p{L}\p{M}]+(?:['’\-–—][\p{L}\p{M}]+)*$/u
 
+const COMMAND_WRAPPERS = new Set(["command", "env", "sudo", "time"])
+const COMMANDS = new Set([
+  "7z", "7zz", "apt", "apt-get", "aws", "az", "brew", "bun", "bunx", "cargo", "cat", "cd", "chmod", "chown", "cmake",
+  "cp", "curl", "deno", "dnf", "docker", "echo", "find", "gh", "git", "go", "gpg", "gradle", "grep", "helm", "jq", "kubectl", "ls",
+  "make", "mkdir", "mvn", "mv", "mysql", "mysqldump", "npx", "npm", "openssl", "pacman", "pip", "pip3", "pnpm",
+  "podman", "poetry", "psql", "pwd", "redis-cli", "rg", "rm", "rmdir", "rsync", "rustc", "scp", "sed", "sqlite3",
+  "ssh", "ssh-keygen", "sudo", "tar", "terraform", "touch", "unzip", "uv", "valkey-cli", "vault", "wget", "which",
+  "whoami", "yarn", "yq", "yum", "zip",
+])
+const AMBIGUOUS = new Set(["cat", "cd", "cp", "echo", "find", "go", "ls", "make", "mkdir", "mv", "rm", "rmdir", "touch"])
+const PROSE_AFTER_COMMAND = new Set([
+  "a", "about", "an", "and", "are", "as", "at", "be", "but", "by", "for", "from", "her", "his", "in", "into", "is",
+  "it", "its", "me", "my", "not", "of", "on", "or", "our", "the", "their", "them", "these", "this", "those", "to",
+  "us", "was", "were", "with", "your",
+])
+
+function looksLikeCommand(text: string): boolean {
+  const words = text.toLowerCase().split(/[ \t]+/)
+    .map((word) => word.replace(/^[^\p{L}\p{N}-]+|[^\p{L}\p{N}-]+$/gu, ""))
+    .filter(Boolean)
+  let index = 0
+  while (index < words.length && COMMAND_WRAPPERS.has(words[index])) index++
+  const first = words[index]
+  if (!first || !COMMANDS.has(first)) return false
+  if (!AMBIGUOUS.has(first)) return true
+  const second = words[index + 1]
+  return !second || !PROSE_AFTER_COMMAND.has(second)
+}
+
 const promptKey = (text: string) => text.toLowerCase().replace(/[.!?]+$/, "")
 
 function tokens(text: string): string[] {
@@ -37,7 +66,7 @@ function proseOnly(text: string): boolean {
 
 function storable(text: string): boolean {
   return text.length >= MIN_TYPED + MIN_REMAINING && text.length <= 500 && proseOnly(text) &&
-    !/^[/!@]/.test(text) && !hasSecret(text) && maskProse(text) === text
+    !/^[/!@]/.test(text) && !looksLikeCommand(text) && !hasSecret(text) && maskProse(text) === text
 }
 
 export class PromptMemory {

@@ -74,7 +74,7 @@ bun run bench
 - Remove listeners and render callbacks on unload; never write to destroyed editors.
 - Keep `@opentui/core` and `@opentui/solid` as `dependencies` on the line OpenCode
   bundles; as peers, npm resolves `@opencode/plugin`'s optional peers to the newest release.
-- Shell learning must skip secrets: any command matching the `SECRET` pattern in `src/shell.ts` is masked whole.
+- Shell learning must skip secrets: any command matching `TYPED_SECRETS` as typed, or `matchesSecret` after quotes and escapes are resolved (`src/shell.ts`), is masked whole. The patterns are best-effort.
 - Keep learned prompt data out of Git and package tarballs.
 - Keep installed sources identical to this repository when installing updates.
 

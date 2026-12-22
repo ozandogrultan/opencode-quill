@@ -29,7 +29,9 @@ test("abstains until one prompt clearly leads", () => {
 })
 
 test("never offers secrets, commands, multi-line or oversized prompts", () => {
-  for (const text of ["use token abcdef please", "/quill stats now", "!git status --short", "first line\nsecond line", "long " + "word ".repeat(120)]) {
+  for (const text of ["use token abcdef please", "/quill stats now", "!git status --short", "git push origin main",
+    "npm run build", "docker compose up", "cat private notes", "sudo cat private notes", "echo hello world",
+    "first line\nsecond line", "long " + "word ".repeat(120)]) {
     expect(memory(text, text).complete(text.slice(0, 4))).toBeUndefined()
   }
 })
@@ -40,7 +42,16 @@ test("skips code, paths, URLs, shell syntax, calls, invisible text and drafts in
     "console.log(hello) now", "call foo() now", "call foo(bar) now", "set {a} now", "please review\u200b\u200b\u200b\u200b",
     "review 3 files now", "review ٣ files now", "error = value now", "check README.md now", "open ./docs/file now",
     "open ../README now", "first line\u2028second line", "my API key is sunflower",
-    "my private key is sunflower", "my access key is sunflower",
+    "my private key is sunflower", "my access key is sunflower", "my signing key is sunflower",
+    "my session cookie is sunflower", "my session cookie value is sunflower", "my passcode is sunflower",
+    "my recovery phrase is sunflower", "my recovery codes are sunflower and daisy", "my ssh key is sunflower",
+    "my backup codes are sunflower", "my session cookie contains sunflower",
+    "my session cookies are sunflower and daisy", "my seed-phrase is sunflower and daisy",
+    "my pass phrase is sunflower", "my pass-phrase is sunflower", "my recovery key is sunflower",
+    "my pass word is sunflower", "my encryption key is sunflower",
+    "my authentication code is sunflower", "my pin code is sunflower",
+    "my OTP is sunflower", "my login code is sunflower", "my security code is sunflower",
+    "my login-code is sunflower", "my security-code is sunflower", "my two-factor code is sunflower",
   ]) {
     expect(memory(text, text).complete(text.slice(0, 4)), text).toBeUndefined()
   }
