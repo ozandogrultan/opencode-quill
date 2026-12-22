@@ -4,6 +4,18 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.0] - 2026-12-22
+
+### Added
+
+- **prediction:** Complete full prompts you have sent before
+- **stats:** Keep usage counts across restarts, split by suggestion type
+- **prediction:** Correct single-letter typos in less common longer words
+
+### Fixed
+
+- **shell:** Mask more passwords and secrets in shell commands
+
 ## [0.12.0] - 2026-12-21
 
 ### Added
@@ -288,6 +300,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.13.0]: https://github.com/ozandogrultan/opencode-quill/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ozandogrultan/opencode-quill/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.11...v0.11.0
 [0.10.11]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.10...v0.10.11
