@@ -386,6 +386,29 @@ test("corrects current-word typos and mistyped prefixes while preserving casing"
   expect(complete(predictor, "becua")).toMatchObject({ suffix: "because", word: "because", replace: 5 })
 })
 
+test("repairs one wrong, missing, extra or swapped letter in longer words", () => {
+  const predictor = new WordPredictor(frequencies)
+  for (const [typed, word] of [
+    ["probkem", "problem"], ["differemt", "different"], ["rememver", "remember"], ["impoertant", "important"],
+    ["unforunately", "unfortunately"], ["unfortuantely", "unfortunately"], ["Differemt", "Different"], ["DIFFEREMT", "DIFFERENT"],
+  ]) {
+    expect(complete(predictor, typed)).toMatchObject({ suffix: word, word: word.toLowerCase(), replace: typed.length })
+  }
+})
+
+test("longer-word repairs reach learned words and abstain on ambiguous, technical or doubly mistyped ones", () => {
+  const model = new PersonalModel()
+  model.observe([1, 2, 3].map((n) => ({ id: String(n), text: "please check openchamber" })))
+  const learned = new WordPredictor(frequencies)
+  learned.setPersonal(model.snapshot())
+  expect(complete(learned, "please check openchsmber")).toMatchObject({ word: "openchamber", replace: 11 })
+  const predictor = new WordPredictor(frequencies)
+  for (const typed of ["diffetemt", "hostname", "refacto", "throughput", "middleware"]) expect(complete(predictor, typed)?.replace).toBeUndefined()
+  const tied = new WordPredictor([{ word: "marking", count: 10 }, { word: "marring", count: 10 }])
+  expect(complete(tied, "marxing")).toBeUndefined()
+  expect(complete(new WordPredictor(frequencies, undefined, 0, { correctTypos: false }), "differemt")).toBeUndefined()
+})
+
 test("prefers confident prefix completions to typo replacements with the bundled vocabulary", () => {
   const predictor = new WordPredictor(frequencies)
   for (const [prefix, word] of [["whate", "whatever"], ["cann", "cannot"], ["wat", "watch"], ["mee", "meet"], ["nad", "nada"]]) {

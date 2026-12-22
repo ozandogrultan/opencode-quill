@@ -22,6 +22,14 @@ const NEXT_SURE = 0.5
 const EXACT_RATIO = 0.7
 const FRAGMENT_RATIO = 3
 const MIN_TYPO_SCORE = 0.000001
+const REPAIR_LENGTH = 7
+const REPAIR_FLOOR = 0.000003
+const REPAIR_SHARE = 0.8
+const LONG_WORD = new RegExp(`^[a-z]{${REPAIR_LENGTH},}$`)
+const INFLECTIONS = ["s", "es", "d", "ed", "er", "ers", "ing"]
+const TECHNICAL_WORDS = [
+  "memoize", "memoized", "refactor", "refactored", "refactoring", "refactors", "throughput",
+]
 const PRIOR_LIMIT = 20_000
 const WORD_LIMIT = 8000
 const CONTEXT_LIMIT = 30_000
@@ -429,6 +437,35 @@ export class WordPredictor {
     }
   }
 
+  private repairLongWord(query: CompletionQuery, prefix: string, context: readonly string[], local: ReadonlyMap<string, number>): Prediction | undefined {
+    if (TECHNICAL_WORDS.some((word) => word.startsWith(prefix))) return
+    if (INFLECTIONS.some((ending) => prefix.endsWith(ending) && this.known.has(prefix.slice(0, -ending.length)))) return
+    const heads = prefix[0] === prefix[1] ? [prefix[0]] : [prefix[0], prefix[1] + prefix[0]]
+    let best = ""
+    let bestBase = 0
+    let bestScore = 0
+    let sum = 0
+    for (const head of heads) {
+      for (let index = lowerBound(this.vocabulary, head); index < this.vocabulary.length; index++) {
+        const word = this.vocabulary[index]
+        if (!word.startsWith(head)) break
+        if (word.length < REPAIR_LENGTH || word.includes("/")) continue
+        if (!editKind(prefix, word) && editKind(word, prefix) !== "insert") continue
+        const base = this.score(word, context, true) + 0.003 * Math.min(local.get(word) ?? 0, 3)
+        const score = base * 0.04
+        sum += score
+        if (score <= bestScore) continue
+        best = word
+        bestBase = base
+        bestScore = score
+      }
+    }
+    if (bestBase < REPAIR_FLOOR || bestScore / sum < REPAIR_SHARE || best.length < this.minSuggestedWordLength) return
+    if (best.startsWith(prefix.slice(0, -2))) return
+    const form = this.correctCasing ? this.forms.get(best) ?? best : this.manual.get(best) ?? best
+    return { suffix: applyCase(query.prefix, form), word: best, confidence: bestScore, replace: query.prefix.length }
+  }
+
   private score(word: string, context: readonly string[], typo = false): number {
     const prior = (this.prior.get(word) ?? 0) / (this.priorTotal || 1)
     const personal = (this.personal.words.get(word) ?? 0) / (this.personalTotal || 1)
@@ -629,6 +666,7 @@ export class WordPredictor {
     }
     const completion = suggest()
     if (completion.length || query.next || prefixLength < 3 || slash || prefix.endsWith("'") || candidates.has(prefix) || !this.grammar.prose || !this.correctTypos) return lead(completion)
+    const completable = candidates.size > 0
     const protectEnding = this.known.has([...prefix].slice(0, -1).join(""))
     for (const word of this.nearbyWords(prefix)) {
       if (candidates.has(word)) continue
@@ -640,6 +678,9 @@ export class WordPredictor {
       const weight = typoWeight(prefix, word, false, protectEnding, this.keyboardAware)
       if (weight > 0) candidates.set(word, weight)
     }
-    return lead(suggest(true))
+    const corrected = suggest(true)
+    if (corrected.length || completable || !LONG_WORD.test(prefix)) return lead(corrected)
+    const repair = this.repairLongWord(query, prefix, context, local)
+    return lead(repair ? [repair] : [])
   }
 }

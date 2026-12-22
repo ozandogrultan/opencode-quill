@@ -101,6 +101,11 @@ A correction looks like this, with only ` → complete` dimmed:
   `whatever` rather than being corrected to `what`. Typo correction is a
   fallback when no confident prefix completion is available; recognized words
   are not corrected.
+- **Longer words get broader correction.** From seven letters on, a word with
+  one wrong, missing, extra or swapped letter is corrected when one match
+  clearly stands out (`probkem` → `problem`), even if the match is less common.
+  Unfamiliar technical words can occasionally match; words you use more than
+  once, or list in `dictionary`, are left alone.
 - **Earlier words are never rewritten.** With learned evidence for
   `please run tests`, typing `please rnu ` can suggest `tests`. Accepting it
   produces `please rnu tests`, leaving `rnu` unchanged.
