@@ -1,7 +1,8 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { BoxRenderable, InputRenderable, RGBA, TextareaRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
-import { ComposerGhost, dimGhostColor, eligibleComposer, findComposer, opaqueBackground, type Composer, type Usage } from "../src/ghost"
+import { ComposerGhost, dimGhostColor, eligibleComposer, findComposer, opaqueBackground, type Composer } from "../src/ghost"
+import { usageFor, type Usage, type UsageCounts, type UsageKind } from "../src/usage"
 import { completionLayer } from "../src/keymap"
 import { resolveOptions } from "../src/options"
 import { PersonalModel, WordPredictor } from "../src/predictor"
@@ -16,7 +17,7 @@ const pickerColors = {
   background: RGBA.fromValues(0.13, 0.13, 0.13, 0.3),
 }
 
-async function setup(text = "please comp", width = 60, completeAtLineEnd = false, cycle = () => false, top = 1, summon?: string, usage?: () => Usage | undefined) {
+async function setup(text = "please comp", width = 60, completeAtLineEnd = false, cycle = () => false, top = 1, summon?: string, usage?: (kind: UsageKind) => Usage | undefined) {
   const testing = await createTestRenderer({ width, height: Math.max(8, top + 2) })
   cleanups.push(() => testing.renderer.destroy())
   const parent = new BoxRenderable(testing.renderer, { id: "composer", width, height: top + 3, paddingLeft: 2, paddingTop: top })
@@ -941,20 +942,20 @@ test("unchanged redraw skips prefix conversion and scans extmarks once", async (
 })
 
 test("usage counts each painted suggestion once and acceptance savings only on insert", async () => {
-  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const usage: Usage = { shown: 0, accepted: 0, dismissed: 0, saved: 0 }
   const fixture = await setup("please comp", 60, false, () => false, 1, undefined, () => usage)
-  expect(usage).toEqual({ shown: 1, accepted: 0, saved: 0 })
+  expect(usage).toEqual({ shown: 1, accepted: 0, dismissed: 0, saved: 0 })
   await fixture.renderOnce()
   await fixture.renderOnce()
   expect(usage.shown).toBe(1)
   expect(fixture.ghost.accept()).toBe(true)
-  expect(usage).toEqual({ shown: 1, accepted: 1, saved: 3 })
+  expect(usage).toEqual({ shown: 1, accepted: 1, dismissed: 0, saved: 3 })
   expect(fixture.ghost.accept()).toBe(false)
   expect(usage.accepted).toBe(1)
 })
 
 test("usage does not recount a candidate when cycling back through the picker", async () => {
-  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const usage: Usage = { shown: 0, accepted: 0, dismissed: 0, saved: 0 }
   const fixture = await setup("please comp", 60, false, () => true, 5, "Ctrl+Y", () => usage)
   spyOn(fixture.predictor, "candidates").mockReturnValue([
     { word: "complete", suffix: "lete", confidence: 0.6 },
@@ -976,13 +977,13 @@ test("usage does not recount a candidate when cycling back through the picker", 
 })
 
 test("usage is not counted while the callback returns undefined", async () => {
-  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const usage: Usage = { shown: 0, accepted: 0, dismissed: 0, saved: 0 }
   let priv = true
   const fixture = await setup("please comp", 60, false, () => false, 1, undefined, () => priv ? undefined : usage)
   await fixture.renderOnce()
   expect(usage.shown).toBe(0)
   expect(fixture.ghost.accept()).toBe(true)
-  expect(usage).toEqual({ shown: 0, accepted: 0, saved: 0 })
+  expect(usage).toEqual({ shown: 0, accepted: 0, dismissed: 0, saved: 0 })
   priv = false
   fixture.editor.setText("please comp")
   fixture.editor.gotoBufferEnd()
@@ -992,14 +993,31 @@ test("usage is not counted while the callback returns undefined", async () => {
 })
 
 test("a replacement with no net gain saves nothing but still counts as accepted", async () => {
-  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const usage: Usage = { shown: 0, accepted: 0, dismissed: 0, saved: 0 }
   const fixture = await setup("please cmplete", 60, false, () => false, 1, undefined, () => usage)
   expect(usage.shown).toBe(1)
   expect(fixture.ghost.accept()).toBe(true)
-  expect(usage).toEqual({ shown: 1, accepted: 1, saved: 0 })
+  expect(usage).toEqual({ shown: 1, accepted: 1, dismissed: 0, saved: 0 })
 })
 
-async function phraseSetup(text: string, width = 60, phrases = true, usage?: () => Usage | undefined) {
+test("usage separates typo fixes, completions and next words and counts dismissals", async () => {
+  for (const [text, kind] of [["please cmplete", "typo"], ["please comp", "completion"]] as const) {
+    const counts: UsageCounts = {}
+    const fixture = await setup(text, 60, false, () => false, 1, undefined, (kind) => usageFor(counts, kind))
+    expect(counts).toEqual({ [kind]: { shown: 1, accepted: 0, dismissed: 0, saved: 0 } })
+    expect(fixture.ghost.dismiss()).toBe(true)
+    expect(fixture.ghost.dismiss()).toBe(false)
+    expect(counts[kind]?.dismissed).toBe(1)
+  }
+  const counts: UsageCounts = {}
+  const fixture = await setup("please ", 60, false, () => false, 1, undefined, (kind) => usageFor(counts, kind))
+  spyOn(fixture.predictor, "candidates").mockReturnValue([{ word: "run", suffix: "run", confidence: 0.6 }])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(counts.next?.shown).toBe(1)
+})
+
+async function phraseSetup(text: string, width = 60, phrases = true, usage?: (kind: UsageKind) => Usage | undefined) {
   const testing = await createTestRenderer({ width, height: 8 })
   cleanups.push(() => testing.renderer.destroy())
   const parent = new BoxRenderable(testing.renderer, { id: "composer", width, height: 4, paddingLeft: 2, paddingTop: 1 })
@@ -1036,10 +1054,10 @@ test("phrase mode paints up to two confident extra words, Right takes one word a
 })
 
 test("phrase mode counts one acceptance with every inserted character", async () => {
-  const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+  const usage: Usage = { shown: 0, accepted: 0, dismissed: 0, saved: 0 }
   const fixture = await phraseSetup("please ru", 60, true, () => usage)
   expect(fixture.ghost.acceptPhrase()).toBe(true)
-  expect(usage).toEqual({ shown: 1, accepted: 1, saved: "n the tests".length - 1 })
+  expect(usage).toEqual({ shown: 1, accepted: 1, dismissed: 0, saved: "n the tests".length - 1 })
 })
 
 test("phrase mode falls back to fewer words when the whole phrase does not fit", async () => {

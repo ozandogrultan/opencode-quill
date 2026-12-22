@@ -6,11 +6,12 @@ import { unwrap } from "solid-js/store"
 import frequencies from "subtlex-word-frequencies"
 import { VocabularyWindow } from "./boosts"
 import { normalizeWord, proseGrammar, type Grammar } from "./prose"
-import { ComposerGhost, dimGhostColor, findComposer, opaqueBackground, type Usage } from "./ghost"
+import { ComposerGhost, dimGhostColor, findComposer, opaqueBackground } from "./ghost"
 import { completionLayer, displayShortcut } from "./keymap"
 import { parseQuillCommand, resolveOptions } from "./options"
 import { emptySnapshot, forgetWord, PersonalModel, WordPredictor } from "./predictor"
 import { shellGrammar } from "./shell"
+import { mergeUsage, usageBreakdown, usageFor, usageSummary, usageTotal, type UsageCounts } from "./usage"
 
 export default Plugin.define({
   id: "quill",
@@ -30,6 +31,9 @@ export default Plugin.define({
     const [shellLearning, setShellLearning] = context.storage.store("shell", {
       initial: { snapshot: emptySnapshot() },
     })
+    const [usage, setUsage] = context.storage.store("usage", {
+      initial: { since: null as number | null, counts: {} as UsageCounts },
+    })
     const predictor = new WordPredictor(frequencies, proseGrammar, options.minSuggestedWordLength, options)
     const shellPredictor = new WordPredictor([], shellGrammar, options.minSuggestedWordLength, options)
     const vocabulary = options.boostRecent || options.boostProject ? new VocabularyWindow() : undefined
@@ -42,7 +46,19 @@ export default Plugin.define({
     let disposed = false
     let warned = false
     let resetVersion = 0
-    const usage: Usage = { shown: 0, accepted: 0, saved: 0 }
+    let saved: UsageCounts = {}
+    let unsaved: UsageCounts = {}
+
+    const saveUsage = async () => {
+      const counts = unsaved
+      if (!usageTotal(counts).shown && !usageTotal(counts).accepted && !usageTotal(counts).dismissed) return
+      unsaved = {}
+      saved = mergeUsage(saved, counts)
+      await setUsage((draft) => {
+        draft.since ??= Date.now()
+        draft.counts = mergeUsage(unwrap(draft.counts) ?? {}, counts)
+      })
+    }
 
     const shellEnabled = () => settings.shell !== false
     const privateMode = () => settings.privatePeriods?.at(-1)?.end === null
@@ -102,7 +118,7 @@ export default Plugin.define({
             background: opaqueBackground([background.raised.base, background.base], text.base),
           },
         }
-      }, () => privateMode() ? undefined : usage, options.completePhrases && options.acceptKeys.some((key) => key.toLowerCase() === "tab"))
+      }, (kind) => privateMode() ? undefined : usageFor(unsaved, kind), options.completePhrases && options.acceptKeys.some((key) => key.toLowerCase() === "tab"))
     }
 
     const sessionInfo = (sessionID: string) =>
@@ -229,7 +245,9 @@ export default Plugin.define({
       shellPredictor.setPersonal(cleared)
       await setLearning((draft) => { draft.snapshot = cleared })
       await setShellLearning((draft) => { draft.snapshot = cleared })
-      usage.shown = usage.accepted = usage.saved = 0
+      saved = {}
+      unsaved = {}
+      await setUsage((draft) => { draft.since = null; draft.counts = {} })
       ghost?.invalidate()
       context.ui.toast.show({ title: "Quill", message: "Word autocomplete history cleared" })
     }
@@ -300,7 +318,10 @@ export default Plugin.define({
 
     const beforeRender = async () => { syncEditor() }
     context.renderer.setFrameCallback(beforeRender)
-    const offStarted = context.data.on("session.execution.started", (event) => { void learn(event.data.sessionID) })
+    const offStarted = context.data.on("session.execution.started", (event) => {
+      void saveUsage()
+      void learn(event.data.sessionID)
+    })
     const offSucceeded = context.data.on("session.execution.succeeded", (event) => { void learn(event.data.sessionID) })
     const offDelivered = context.data.on("session.inbox.delivered", (event) => { void learn(event.data.sessionID) })
 
@@ -321,12 +342,15 @@ export default Plugin.define({
             if (command.type === "stats") {
               const prose = learning.snapshot
               const shell = shellLearning.snapshot
-              const rate = usage.shown ? Math.round(100 * usage.accepted / usage.shown) : 0
+              const all = mergeUsage(usage.counts ?? {}, unsaved)
+              const since = new Date(usage.since ?? Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
               notify([
                 `Learning: ${privateMode() ? "private" : settings.enabled ? "on" : "off"}`,
                 `Prose: ${prose.words.length} words, ${prose.bigrams.length} bigrams, ${prose.trigrams.length} trigrams`,
                 `Shell: ${shell.words.length} words · ${prose.seen.length + shell.seen.length} messages total`,
-                `This run: ${usage.shown} shown, ${usage.accepted} accepted (${rate}%), ~${usage.saved} keys saved`,
+                `This run: ${usageSummary(usageTotal(mergeUsage(saved, unsaved)))}`,
+                `Since ${since}: ${usageSummary(usageTotal(all))}`,
+                ...usageBreakdown(all),
               ].join("\n"))
               return
             }
@@ -436,6 +460,7 @@ export default Plugin.define({
       offComposer()
       ghost?.dispose()
       composers.clear()
+      return saveUsage()
     }
   },
 })

@@ -14,6 +14,7 @@ README.md is the user-facing contract — read it before changing behavior.
 - `src/ghost.ts` — OpenTUI buffer painting, cursor tracking, eligibility checks, and insertion.
 - `src/phrase.ts` — conservative phrase-tail construction with confidence, support and caps guards.
 - `src/boosts.ts` — bounded in-memory recency and project vocabulary window for opt-in prose ranking.
+- `src/usage.ts` — usage counts by suggestion type, merging and `/quill stats` formatting.
 - `src/options.ts` — option parsing and validation.
 - `src/keymap.ts` — reactive keymap layer construction for accept, dismiss, cycle and summon actions, plus picker Up and Down.
 - `scripts/eval.ts` — `bun run eval`: replays your OpenCode history (read-only DB) through the predictor on a time split and prints aggregate metrics. `--split val|test`, `--json`, `--db <path>`, `--prompts <file>` (frozen benchmark), `--freeze <file>` (write one with session and time, owner-only, keep outside the repo; older frozen files without them load in file order), `--examples`, `--online` (score-then-learn: each test prompt is learned after it is scored, as the plugin does), `--per-prompt <file>` (owner-only per-prompt metric counts, numbers only, outside the repo), `--bootstrap <before.json> <after.json>` (paired 95% CIs from two `--per-prompt` files, resampling whole sessions when both carry session indexes, see `scripts/bootstrap.ts`), `--alternatives` (coverage and net keystrokes for cycling and summoning), `--replacements` (wrong replacements in a word and at word end, split by whether they change the typed prefix), `--phrases` (greedy typing replay comparing single-word suggestions with chained next-word phrases at several confidence thresholds plus `inline` and `inline-tab` phrase modes), `--experimental=<names>` (comma-separated subset of `keyboardAware`, `boostRecent`, `boostProject`, `commandAwareShell`; bare `--experimental` enables all), trailing-space shell suggestions, and optional `project_id` metadata in database / frozen prompts. The headline metric is `keysSaved` (net keys saved by automatic suggestions); `prefixSaved` and `nextSaved` are an overlapping gross breakdown. `test/fixtures/synthetic.json` is the synthetic offline replay corpus.
@@ -43,7 +44,7 @@ README.md is the user-facing contract — read it before changing behavior.
   `plugin.quill.shell.json`.
 - **Storage Location:** Durable JSON state managed via OpenCode's `context.storage.store()`
   under `~/.local/state/opencode/<channel>/tui/plugin.quill.learning.json` and
-  `plugin.quill.settings.json`. Raw prompt text is never written to disk or stored.
+  `plugin.quill.settings.json`. Usage counts (numbers only) live in `plugin.quill.usage.json`. Raw prompt text is never written to disk or stored.
 
 ## Commands
 

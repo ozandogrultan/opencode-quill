@@ -7,6 +7,7 @@ import { createStore, produce } from "solid-js/store"
 import type { KeymapLayer } from "@opencode/plugin/tui/context"
 import { PersonalModel, type Snapshot } from "../src/predictor"
 import plugin from "../src/tui"
+import { usageTotal, type UsageCounts } from "../src/usage"
 
 test("mounted footer slots switch route ghosts, dispose on unmount, and release stale key capture", async () => {
   const testing = await createTestRenderer({ width: 60, height: 14 })
@@ -16,6 +17,7 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
   model.observe(Array.from({ length: 20 }, (_, index) => ({ id: `fixture:${index}`, text: index < 12 ? "please complete" : "please compare" })))
   const [learning, setLearning] = createStore({ snapshot: model.snapshot() })
   const [settings, setSettings] = createStore({ enabled: true })
+  const [usage, setUsage] = createStore<{ since: number | null; counts: UsageCounts }>({ since: null, counts: {} })
   const notices: string[] = []
   const layers: (() => KeymapLayer)[] = []
   let footer!: (input: { sessionID?: string; mode: "normal"; showDetails: boolean }) => JSX.Element
@@ -30,6 +32,7 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
     theme: { text: { base: light, muted: RGBA.fromHex("#888888"), selection: dark }, background: { raised: { base: dark }, selection: light } },
     storage: { store: (key: string) => key === "settings"
       ? [settings, async (mutate: (draft: { enabled: boolean }) => void) => { setSettings(produce(mutate)) }]
+      : key === "usage" ? [usage, async (mutate: (draft: typeof usage) => void) => { setUsage(produce(mutate)) }]
       : [learning, async (mutate: (draft: { snapshot: Snapshot }) => void) => { setLearning(produce(mutate)) }] },
     data: { session: { list: () => [], message: { sync: async () => {}, list: () => [] } }, on: () => () => {} },
     ui: {
@@ -127,6 +130,9 @@ test("mounted footer slots switch route ghosts, dispose on unmount, and release 
     expect(enabled()).toBe(false)
     expect(await accept().run?.()).toBe(false)
     expect(home.plainText).toBe("please comp")
+    expect(usage.since).toEqual(expect.any(Number))
+    expect(usageTotal(usage.counts).accepted).toBe(1)
+    expect(Object.values(usage.counts).every((entry) => Object.values(entry).every(Number.isFinite))).toBe(true)
   } finally {
     await dispose?.()
     removed.mockRestore()

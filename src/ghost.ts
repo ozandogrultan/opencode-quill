@@ -2,6 +2,7 @@ import { RGBA, TextAttributes, type CliRenderer, type OptimizedBuffer, type Rend
 import { completionQuery, type TextRange } from "./prose"
 import type { Prediction, WordPredictor } from "./predictor"
 import { phraseTail } from "./phrase"
+import type { Usage, UsageKind } from "./usage"
 
 export type Composer = {
   editor: TextareaRenderable
@@ -13,7 +14,6 @@ export type Composer = {
   enabled: boolean
 }
 
-export type Usage = { shown: number; accepted: number; saved: number }
 
 type Alternatives = {
   summon?: string
@@ -46,6 +46,7 @@ type PaintedSuggestion = {
   memo: CandidateMemo
   prediction: Prediction
   tail: string
+  kind: UsageKind
   picker?: { geometry: string; drawn: boolean }
 }
 
@@ -104,7 +105,7 @@ export class ComposerGhost {
     private readonly completeAtLineEnd = false,
     private readonly shellPredictor?: WordPredictor,
     private readonly alternatives?: () => Alternatives,
-    private readonly usage?: () => Usage | undefined,
+    private readonly usage?: (kind: UsageKind) => Usage | undefined,
     private readonly completePhrases = false,
   ) {
     this.draw = (buffer) => { if (!this.disposed) this.paint(buffer) }
@@ -156,6 +157,13 @@ export class ComposerGhost {
     const pieces = raw.match(/ [^ ]+/g) ?? []
     while (pieces.length && this.editor.editBuffer.measureText(prediction.suffix + pieces.join("")) > room) pieces.pop()
     return pieces.join("")
+  }
+
+  private kind(memo: CandidateMemo, prediction: Prediction, tail: string): UsageKind {
+    if (!memo.predictor.grammar.prose) return "shell"
+    if (prediction.replace) return prediction.word.startsWith(memo.predictor.grammar.normalize(memo.prefix)) ? "completion" : "typo"
+    if (tail) return "phrase"
+    return memo.prefix ? "completion" : "next"
   }
 
   invalidate(): void {
@@ -279,13 +287,14 @@ export class ComposerGhost {
     } finally {
       buffer.popScissorRect()
     }
-    const usage = this.usage?.()
+    const kind = this.kind(memo, prediction, tail)
+    const usage = this.usage?.(kind)
     if (usage && !memo.counted?.has(prediction)) {
       memo.counted ??= new Set()
       memo.counted.add(prediction)
       usage.shown++
     }
-    this.shown = { memo, prediction, tail, picker: attempted ? { geometry: this.pickerGeometry(), drawn: picker } : undefined }
+    this.shown = { memo, prediction, tail, kind, picker: attempted ? { geometry: this.pickerGeometry(), drawn: picker } : undefined }
   }
 
   accept(): boolean {
@@ -320,7 +329,7 @@ export class ComposerGhost {
     } else {
       this.editor.insertText(inserted)
     }
-    const usage = this.usage?.()
+    const usage = this.usage?.(prediction === shown.prediction ? shown.kind : this.kind(memo, prediction, ""))
     if (usage) {
       usage.accepted++
       usage.saved += Math.max(0, net - 1)
@@ -331,8 +340,12 @@ export class ComposerGhost {
 
   dismiss(): boolean {
     if (!this.visible()) return false
-    const { memo } = this.shown!
-    if (!this.pickerVisible()) this.dismissed = { text: memo.text, offset: memo.offset }
+    const { memo, kind } = this.shown!
+    if (!this.pickerVisible()) {
+      this.dismissed = { text: memo.text, offset: memo.offset }
+      const usage = this.usage?.(kind)
+      if (usage) usage.dismissed++
+    }
     memo.picker = false
     this.shown = undefined
     this.editor.requestRender()

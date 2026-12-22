@@ -327,7 +327,7 @@ handlers remain in control. Dialogs and selections also suppress Quill.
 - `/quill add OpenCode` — Add a prose word with this spelling and remove any block on it.
 - `/quill forget OpenCode` — Remove a manual addition and the word's learned counts, phrases and casing. Future prompts can teach it again. The bundled vocabulary and configured dictionary still apply.
 - `/quill ignore OpenCode` / `/quill unignore OpenCode` — Block or allow a prose suggestion, including in the picker. Ignoring a word keeps its history.
-- `/quill stats` — Show learning status, model sizes, processed message count and usage for this plugin run.
+- `/quill stats` — Show learning status, model sizes, processed message count, and usage for this run and since counting began, split by suggestion type.
 - `/quill clear shell` (alias `/quill reset shell`) — Erase only shell learning and skip older commands during backfill.
 - `/quill clear casing` (alias `/quill reset casing`) — Forget only the learned word casing (`OpenCode`, `GitHub`), keeping the vocabulary and phrases.
 - `/quill clear` (alias `/quill reset`) — Erase both learned models and reset usage counters. Manual additions, ignored words and privacy settings are preserved.
@@ -359,7 +359,13 @@ Quill counts a candidate once per suggestion list when it appears inline.
 Redraws and cycling back to the same candidate do not increase the count.
 Estimated keys saved counts the extra characters inserted on acceptance,
 minus one key for accepting, with a minimum of zero. It excludes picker
-navigation. Counters stay in memory and reset on plugin reload or full clear.
+navigation. Dismissals count when you hide a suggestion, not when you close the
+picker.
+
+Counts are split into completions, typo fixes, next words, phrases and shell.
+They are added to local storage when a prompt runs and when the plugin unloads,
+so they survive restarts. Only numbers and the date counting began are stored.
+Private mode pauses them and `/quill clear` resets them.
 
 ## How it works
 
@@ -440,6 +446,7 @@ state directory (`$XDG_STATE_HOME` when set, otherwise `~/.local/state`):
 | Learned model | `opencode/<channel>/tui/plugin.quill.learning.json` |
 | Learned shell model | `opencode/<channel>/tui/plugin.quill.shell.json` |
 | Settings | `opencode/<channel>/tui/plugin.quill.settings.json` |
+| Usage counts | `opencode/<channel>/tui/plugin.quill.usage.json` |
 
 Settings include the toggles, private period timestamps, manually added
 dictionary words and ignored words. The learned models hold word, bigram,
@@ -448,7 +455,7 @@ processed message IDs. These include local one-to-three-word fragments from
 your prose, so the model can reveal parts of your prompts. Quill does not store
 raw prompts or full message bodies. These files stay on your machine and are
 never tracked in Git or published to npm. `/quill clear` erases both learned
-models; the persisted on/off settings are separate.
+models and the usage counts; the persisted on/off settings are separate.
 
 Shell secret filtering is heuristic. Updating Quill does not remove words
 learned by earlier versions. If a sensitive command may have been learned,
