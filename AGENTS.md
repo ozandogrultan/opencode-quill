@@ -14,6 +14,7 @@ README.md is the user-facing contract — read it before changing behavior.
 - `src/ghost.ts` — OpenTUI buffer painting, cursor tracking, eligibility checks, and insertion.
 - `src/phrase.ts` — conservative phrase-tail construction with confidence, support and caps guards.
 - `src/boosts.ts` — bounded in-memory recency and project vocabulary window for opt-in prose ranking.
+- `src/prompts.ts` — in-memory `PromptMemory` of repeated prompts for opt-in full-prompt completion; never persisted.
 - `src/usage.ts` — usage counts by suggestion type, merging and `/quill stats` formatting.
 - `src/options.ts` — option parsing and validation.
 - `src/keymap.ts` — reactive keymap layer construction for accept, dismiss, cycle and summon actions, plus picker Up and Down.

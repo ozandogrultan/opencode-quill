@@ -2,11 +2,13 @@ import { afterEach, expect, spyOn, test } from "bun:test"
 import { BoxRenderable, InputRenderable, RGBA, TextareaRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import { ComposerGhost, dimGhostColor, eligibleComposer, findComposer, opaqueBackground, type Composer } from "../src/ghost"
+import { PromptMemory } from "../src/prompts"
 import { usageFor, type Usage, type UsageCounts, type UsageKind } from "../src/usage"
 import { completionLayer } from "../src/keymap"
 import { resolveOptions } from "../src/options"
 import { PersonalModel, WordPredictor } from "../src/predictor"
 import { proseGrammar } from "../src/prose"
+import { phraseTail } from "../src/phrase"
 
 const cleanups: (() => void)[] = []
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup() })
@@ -1017,10 +1019,10 @@ test("usage separates typo fixes, completions and next words and counts dismissa
   expect(counts.next?.shown).toBe(1)
 })
 
-async function phraseSetup(text: string, width = 60, phrases = true, usage?: (kind: UsageKind) => Usage | undefined) {
+async function phraseSetup(text: string, width = 60, phrases = true, usage?: (kind: UsageKind) => Usage | undefined, top = 1) {
   const testing = await createTestRenderer({ width, height: 8 })
   cleanups.push(() => testing.renderer.destroy())
-  const parent = new BoxRenderable(testing.renderer, { id: "composer", width, height: 4, paddingLeft: 2, paddingTop: 1 })
+  const parent = new BoxRenderable(testing.renderer, { id: "composer", width, height: Math.max(4, top + 3), paddingLeft: 2, paddingTop: top })
   const editor = new TextareaRenderable(testing.renderer, { id: "input", width: "100%", height: 2, wrapMode: "word" })
   parent.add(editor)
   testing.renderer.root.add(parent)
@@ -1185,4 +1187,130 @@ test("phrase mode is off by default and leaves single-word acceptance untouched"
   const fixture = await phraseSetup("please ru", 60, false)
   expect(fixture.ghost.acceptPhrase()).toBe(true)
   expect(fixture.editor.plainText).toBe("please run")
+})
+
+test("phrase tails reject hidden continuation characters", () => {
+  const predictor = {
+    grammar: proseGrammar,
+    candidates: () => [{ word: "x\u1160", suffix: "x\u1160", confidence: 0.99 }],
+    support: () => 5,
+  } as unknown as WordPredictor
+  expect(phraseTail(predictor, "run ", { word: "run", suffix: "n", confidence: 0.9 })).toBe("")
+})
+
+test("Right never inserts a chunk that renders with zero width", async () => {
+  for (const rest of [" \u0301 hello", " \u17D2 hello", " \u094D hello"]) {
+    const fixture = await promptSetup("please ru", 60, () => rest)
+    expect(fixture.ghost.accept()).toBe(false)
+    expect(fixture.editor.plainText).toBe("please ru")
+  }
+})
+
+async function promptSetup(text: string, width = 60, completePrompt?: (draft: string) => string | undefined, top = 1) {
+  const fixture = await phraseSetup(text, width, false, undefined, top)
+  fixture.ghost.dispose()
+  const counts: UsageCounts = {}
+  const memory = new PromptMemory()
+  memory.observe([1, 2].map((id) => ({ id: String(id), created: id, text: "please run the full suite again" })))
+  const ghost = new ComposerGhost(fixture.editor, fixture.predictor, () => fixture.view, () => RGBA.fromHex("#888888"), fixture.renderer, false, undefined,
+    () => ({ cycle: true, summon: "Ctrl+Y", accept: "Tab", dismiss: "Esc", colors: pickerColors }), (kind) => usageFor(counts, kind), false, completePrompt ?? ((draft) => memory.complete(draft)))
+  cleanups.push(() => ghost.dispose())
+  await fixture.renderOnce()
+  return { ...fixture, ghost, counts }
+}
+
+test("full prompts paint after the draft, Tab inserts everything and one undo restores it", async () => {
+  const fixture = await promptSetup("please ru")
+  expect(fixture.captureCharFrame()).toContain("please run the full suite again")
+  expect(fixture.editor.plainText).toBe("please ru")
+  expect(fixture.ghost.acceptPhrase()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run the full suite again")
+  expect(fixture.counts).toEqual({ prompt: { shown: 1, accepted: 1, dismissed: 0, saved: "n the full suite again".length - 1 } })
+  expect(fixture.editor.undo()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please ru")
+})
+
+test("Right takes one word of a full prompt and keeps offering the rest", async () => {
+  const fixture = await promptSetup("please ru")
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run")
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("please run the full suite again")
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run the")
+})
+
+test("dismissing a full prompt declines it for the rest of the draft", async () => {
+  const fixture = await promptSetup("please ru")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  fixture.editor.insertText("n")
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).not.toContain("full suite")
+  fixture.editor.setText("please r")
+  fixture.editor.gotoBufferEnd()
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("please run the full suite again")
+})
+
+test("a full prompt and word candidates are separate choices in the picker", async () => {
+  const fixture = await promptSetup("please ru", 60, undefined, 4)
+  expect(fixture.captureCharFrame()).toContain("please run the full suite again")
+  expect(fixture.ghost.canCycle()).toBe(true)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  const frame = fixture.captureCharFrame()
+  expect(frame).toContain("› please run the full suite again")
+  expect(frame).toMatch(/│ +run +│/)
+  expect(fixture.ghost.cycle(1)).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run")
+})
+
+test("full prompts with no visible remainder are not offered", async () => {
+  for (const rest of ["\u200b\u200b\u200b\u200b", "\u2800\u2800\u2800\u2800", " \uFE0F \uFE0F \uFE0F \uFE0F", "\u034F\u034F\u034F\u034F", "\u{E0100}\u{E0100}\u{E0100}\u{E0100}", "\u1160\u1160\u1160\u1160", " \uFE0F hello", "   \u094D", " \u0301 \u0301"]) {
+    const fixture = await promptSetup("please zzz", 60, () => rest)
+    expect(fixture.ghost.visible(), JSON.stringify(rest)).toBe(false)
+    expect(fixture.ghost.acceptPhrase()).toBe(false)
+  }
+})
+
+test("Escape closes a prompt picker before declining the prompt", async () => {
+  const fixture = await promptSetup("please ru", 60, undefined, 4)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(false)
+  expect(fixture.captureCharFrame()).toContain("please run the full suite again")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).not.toContain("full suite")
+  fixture.editor.insertText("n")
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).not.toContain("full suite")
+})
+
+test("fast acceptance after cycling counts the newly selected candidate as shown", async () => {
+  const fixture = await promptSetup("please ru", 60, undefined, 4)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.ghost.cycle(1)).toBe(true)
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run")
+  expect(fixture.counts.completion).toMatchObject({ shown: 1, accepted: 1 })
+  expect(fixture.counts.prompt).toMatchObject({ shown: 1, accepted: 0 })
+})
+
+test("full prompts fall back to words when they do not fit or the draft is not plain prose", async () => {
+  const narrow = await promptSetup("please ru", 20)
+  expect(narrow.captureCharFrame()).toContain("please run")
+  expect(narrow.captureCharFrame()).not.toContain("full")
+  const marked = await promptSetup("please ru")
+  marked.editor.extmarks.create({ start: 0, end: 6 })
+  await marked.renderOnce()
+  expect(marked.captureCharFrame()).not.toContain("full suite")
 })

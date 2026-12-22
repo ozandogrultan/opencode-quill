@@ -33,7 +33,7 @@ test("commands fall through without an eligible suggestion", () => {
 })
 
 test("option parsing preserves host syntax and rejects invalid input", () => {
-  expect(resolveOptions({})).toEqual({ enabled: true, completeAtLineEnd: false, completeShell: true, completePhrases: false, keyboardAware: false, commandAwareShell: false, boostRecent: false, boostProject: false, correctCasing: true, correctTypos: true, dictionary: [], minSuggestedWordLength: 0, acceptKeys: ["tab", "right"], dismissKeys: ["escape"], cycleNextKeys: [], cyclePreviousKeys: [], summonKeys: [], warnings: [] })
+  expect(resolveOptions({})).toEqual({ enabled: true, completeAtLineEnd: false, completeShell: true, completePhrases: false, completePrompts: false, keyboardAware: false, commandAwareShell: false, boostRecent: false, boostProject: false, correctCasing: true, correctTypos: true, dictionary: [], minSuggestedWordLength: 0, acceptKeys: ["tab", "right"], dismissKeys: ["escape"], cycleNextKeys: [], cyclePreviousKeys: [], summonKeys: [], warnings: [] })
   expect(resolveOptions({ completeAtLineEnd: true }).completeAtLineEnd).toBe(true)
   expect(resolveOptions({ acceptKeys: [" ctrl+y ", "ctrl+y"] }).acceptKeys).toEqual(["ctrl+y"])
   for (const input of [{ enabled: "yes" }, { completeAtLineEnd: "yes" }, { completeAtLineEnd: 1 }, { acceptKeys: false }, { acceptKeys: [""] }, { dismissKeys: [1] }, { cycleNextKeys: "tab" }, { cyclePreviousKeys: [null] }]) {
@@ -182,7 +182,7 @@ test("parses private, shell clear, stats and word commands preserving argument c
   for (const input of ["add", "add two words", "add a/b", "add /etc", "add 123", "forget", "ignore x/y", "unignore"]) expect(parseQuillCommand(input)).toEqual({ type: "invalid" })
 })
 
-test.each(["completePhrases", "keyboardAware", "boostProject", "boostRecent", "commandAwareShell"] as const)("validates %s as an opt-in boolean", (option) => {
+test.each(["completePhrases", "completePrompts", "keyboardAware", "boostProject", "boostRecent", "commandAwareShell"] as const)("validates %s as an opt-in boolean", (option) => {
   expect(resolveOptions({})[option]).toBe(false)
   expect(resolveOptions({ [option]: true })[option]).toBe(true)
   expect(() => resolveOptions({ [option]: 1 })).toThrow(option)

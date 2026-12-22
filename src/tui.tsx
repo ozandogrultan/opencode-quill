@@ -10,6 +10,7 @@ import { ComposerGhost, dimGhostColor, findComposer, opaqueBackground } from "./
 import { completionLayer, displayShortcut } from "./keymap"
 import { parseQuillCommand, resolveOptions } from "./options"
 import { emptySnapshot, forgetWord, PersonalModel, WordPredictor } from "./predictor"
+import { PromptMemory } from "./prompts"
 import { shellGrammar } from "./shell"
 import { mergeUsage, usageBreakdown, usageFor, usageSummary, usageTotal, type UsageCounts } from "./usage"
 
@@ -32,11 +33,13 @@ export default Plugin.define({
       initial: { snapshot: emptySnapshot() },
     })
     const [usage, setUsage] = context.storage.store("usage", {
-      initial: { since: null as number | null, counts: {} as UsageCounts },
+      initial: { since: null as number | null, counts: {} as UsageCounts, resets: 0 },
     })
     const predictor = new WordPredictor(frequencies, proseGrammar, options.minSuggestedWordLength, options)
     const shellPredictor = new WordPredictor([], shellGrammar, options.minSuggestedWordLength, options)
     const vocabulary = options.boostRecent || options.boostProject ? new VocabularyWindow() : undefined
+    const wholeAccept = options.acceptKeys.some((key) => key.toLowerCase() === "tab")
+    const promptMemory = options.completePrompts && wholeAccept ? new PromptMemory() : undefined
     const [windowRevision, refreshWindow] = createSignal(0)
     const composers = new Map<string, { marker: BoxRenderable; mode: () => "normal" | "shell" }>()
     const seeded = new Set<string>()
@@ -46,18 +49,100 @@ export default Plugin.define({
     let disposed = false
     let warned = false
     let resetVersion = 0
+    let promptsLoaded = false
     let saved: UsageCounts = {}
     let unsaved: UsageCounts = {}
+    let usageGeneration = 0
+    let usageDiscard = 0
+    let usageResets = usage.resets ?? 0
+    let usageQueue: Promise<void> = Promise.resolve()
+    let usageWarned = false
+    let usageRestore: UsageCounts | undefined
+    let clearedAt: number | undefined
+    let clearedKnown = false
 
-    const saveUsage = async () => {
+    const hasUsage = (counts: UsageCounts) => Boolean(usageTotal(counts).shown || usageTotal(counts).accepted || usageTotal(counts).dismissed)
+    const stashUsage = (counts: UsageCounts) => {
+      if (usageRestore) usageRestore = mergeUsage(usageRestore, counts)
+    }
+    const warnUsage = (error: unknown) => {
+      if (usageWarned || disposed) return
+      usageWarned = true
+      context.ui.toast.show({ title: "Quill", message: `Usage counts could not be saved (${error instanceof Error ? error.message : String(error)}); they will be retried.`, variant: "warning" })
+    }
+
+    const recordUsage = async (counts: UsageCounts, generation: number, resets: number) => {
+      if (generation !== usageGeneration) return stashUsage(counts)
+      const discard = usageDiscard
+      try {
+        let applied = false
+        let stale = false
+        await setUsage((draft) => {
+          if (generation !== usageGeneration) return
+          stale = (draft.resets ?? 0) > resets
+          if (stale) return
+          applied = true
+          draft.since ??= Date.now()
+          draft.counts = mergeUsage(unwrap(draft.counts) ?? {}, counts)
+        })
+        if (applied) { if (discard === usageDiscard) saved = mergeUsage(saved, counts) }
+        else if (!stale) stashUsage(counts)
+      } catch (error) {
+        if (generation === usageGeneration) unsaved = mergeUsage(counts, unsaved)
+        else stashUsage(counts)
+        warnUsage(error)
+      }
+    }
+
+    const saveUsage = (): Promise<void> => {
       const counts = unsaved
-      if (!usageTotal(counts).shown && !usageTotal(counts).accepted && !usageTotal(counts).dismissed) return
+      if (!hasUsage(counts)) return usageQueue
       unsaved = {}
-      saved = mergeUsage(saved, counts)
-      await setUsage((draft) => {
-        draft.since ??= Date.now()
-        draft.counts = mergeUsage(unwrap(draft.counts) ?? {}, counts)
+      const generation = usageGeneration
+      const resets = usageResets
+      usageQueue = usageQueue.then(() => recordUsage(counts, generation, resets)).catch(() => {})
+      return usageQueue
+    }
+
+    const clearUsage = (): Promise<void> => {
+      usageGeneration++
+      const generation = usageGeneration
+      const before = unsaved
+      unsaved = {}
+      usageRestore = mergeUsage(usageRestore ?? {}, before)
+      const reset = usageQueue.then(async () => {
+        if (generation !== usageGeneration) return
+        let applied = false
+        await setUsage((draft) => {
+          if (generation !== usageGeneration) return
+          applied = true
+          draft.since = null
+          draft.counts = {}
+          usageResets = (draft.resets ?? 0) + 1
+          draft.resets = usageResets
+        })
+        if (!applied) return
+        saved = {}
+        usageRestore = undefined
       })
+      const handled = reset.catch((error) => {
+        usageResets = usage.resets ?? 0
+        if (generation === usageGeneration) {
+          unsaved = mergeUsage(usageRestore ?? {}, unsaved)
+          usageRestore = undefined
+        }
+        throw error
+      })
+      usageQueue = handled.catch(() => {})
+      return handled
+    }
+
+    const discardUsage = () => {
+      usageGeneration++
+      usageDiscard++
+      usageRestore = undefined
+      saved = {}
+      unsaved = {}
     }
 
     const shellEnabled = () => settings.shell !== false
@@ -110,7 +195,7 @@ export default Plugin.define({
         return {
           summon: shortcut("quill.summon"),
           cycle: !!(shortcut("quill.next") || shortcut("quill.previous")),
-          accept: (options.completePhrases && shortcut("quill.acceptPhrase")) || shortcut("quill.accept"),
+          accept: ((options.completePhrases || options.completePrompts) && shortcut("quill.acceptPhrase")) || shortcut("quill.accept"),
           dismiss: shortcut("quill.dismiss"),
           colors: {
             text: text.base,
@@ -118,7 +203,8 @@ export default Plugin.define({
             background: opaqueBackground([background.raised.base, background.base], text.base),
           },
         }
-      }, (kind) => privateMode() ? undefined : usageFor(unsaved, kind), options.completePhrases && options.acceptKeys.some((key) => key.toLowerCase() === "tab"))
+      }, (kind) => privateMode() ? undefined : usageFor(unsaved, kind), options.completePhrases && wholeAccept,
+      promptMemory && ((draft) => promptMemory.complete(draft, settings.ignored ?? [])))
     }
 
     const sessionInfo = (sessionID: string) =>
@@ -151,7 +237,7 @@ export default Plugin.define({
         }
         if (changed) draft.snapshot = latest.snapshot()
       })
-      if (!vocabulary || !grammar.prose || !canLearn()) return
+      if ((!vocabulary && !promptMemory) || !grammar.prose || !canLearn()) return
       const current = unwrap(store.snapshot)
       const retained = todo.length ? new Set(current.seen) : seen
       const prompts = items.flatMap((item) => {
@@ -161,7 +247,8 @@ export default Plugin.define({
           .filter((prompt) => retained.has(prompt.id) && permitted(prompt.created, current.clearedAt))
           .map((prompt) => ({ ...prompt, project: session.projectID }))
       })
-      if (vocabulary.observe(prompts, current.words)) refreshWindow((value) => value + 1)
+      if (promptMemory?.observe(prompts)) ghost?.invalidate()
+      if (vocabulary?.observe(prompts, current.words)) refreshWindow((value) => value + 1)
     }
 
     const leaveBatch = async (group: Batch) => {
@@ -232,7 +319,45 @@ export default Plugin.define({
       }
     }
 
+    const loadPrompts = async (memory: PromptMemory) => {
+      const version = resetVersion
+      const cancelled = () => {
+        if (version !== resetVersion || disposed) return true
+        if (canLearn()) return false
+        promptsLoaded = false
+        return true
+      }
+      const { data: sessions } = await context.client.session.list({ parentID: null, order: "desc", limit: 100 })
+      if (cancelled()) return
+      const prompts: { id: string; text: string; created: number }[] = []
+      let failed = 0
+      let firstError: unknown
+      for (let index = 0; index < sessions.length; index += 10) {
+        if (cancelled()) return
+        const batch = await Promise.allSettled(sessions.slice(index, index + 10).map(async (session) => {
+          const { data } = await context.client.message.list({ sessionID: session.id, type: "user", order: "desc", limit: 100 })
+          return data.flatMap((message) => message.type === "user" ? [{ id: `${session.id}:${message.id}`, text: message.text, created: message.time.created }] : [])
+        }))
+        for (const result of batch) {
+          if (result.status === "fulfilled") prompts.push(...result.value)
+          else {
+            failed++
+            firstError ??= result.reason
+          }
+        }
+      }
+      if (cancelled()) return
+      if (sessions.length && failed === sessions.length) throw firstError
+      const cutoff = unwrap(learning.snapshot).clearedAt
+      if (memory.observe(prompts.filter((prompt) => permitted(prompt.created, cutoff)))) ghost?.invalidate()
+    }
     const clearHistory = async () => {
+      try {
+        await clearUsage()
+      } catch (error) {
+        context.ui.toast.show({ title: "Quill", message: `Usage counts could not be reset (${error instanceof Error ? error.message : String(error)}); history was not cleared.`, variant: "warning" })
+        return
+      }
       resetVersion++
       for (const state of inFlight.values()) {
         state.pending = false
@@ -240,14 +365,12 @@ export default Plugin.define({
       }
       const cleared = { ...emptySnapshot(), clearedAt: Date.now() }
       vocabulary?.clear()
+      promptMemory?.clear()
       refreshWindow((value) => value + 1)
       predictor.setPersonal(cleared)
       shellPredictor.setPersonal(cleared)
       await setLearning((draft) => { draft.snapshot = cleared })
       await setShellLearning((draft) => { draft.snapshot = cleared })
-      saved = {}
-      unsaved = {}
-      await setUsage((draft) => { draft.since = null; draft.counts = {} })
       ghost?.invalidate()
       context.ui.toast.show({ title: "Quill", message: "Word autocomplete history cleared" })
     }
@@ -261,6 +384,16 @@ export default Plugin.define({
     }
 
     const disposeEffects = createRoot((dispose) => {
+      if (promptMemory) createEffect(() => {
+        if (!canLearn() || promptsLoaded) return
+        promptsLoaded = true
+        untrack(() => {
+          loadPrompts(promptMemory).catch((error) => {
+            promptsLoaded = false
+            if (!disposed) context.ui.toast.show({ title: "Quill", message: `Past prompts unavailable: ${error instanceof Error ? error.message : String(error)}`, variant: "warning" })
+          })
+        })
+      })
       if (vocabulary) createEffect(() => {
         windowRevision()
         const route = context.ui.router.current()
@@ -273,9 +406,22 @@ export default Plugin.define({
         if (predictor.setVocabulary(dictionary, settings.ignored ?? [])) ghost?.invalidate()
       })
       createEffect(() => {
+        const resets = usage.resets ?? 0
+        if (resets <= usageResets) return
+        usageResets = resets
+        discardUsage()
+      })
+      createEffect(() => {
         const snapshot = learning.snapshot
         snapshot.seen.length
         snapshot.seen.at(-1)
+        if (clearedKnown && snapshot.clearedAt !== clearedAt) {
+          resetVersion++
+          promptMemory?.clear()
+          ghost?.invalidate()
+        }
+        clearedAt = snapshot.clearedAt
+        clearedKnown = true
         if (predictor.setPersonal(unwrap(snapshot))) ghost?.invalidate()
       })
       createEffect(() => {
@@ -340,6 +486,7 @@ export default Plugin.define({
             const command = parseQuillCommand(input)
             const notify = (message: string) => context.ui.toast.show({ title: "Quill", message })
             if (command.type === "stats") {
+              await saveUsage()
               const prose = learning.snapshot
               const shell = shellLearning.snapshot
               const all = mergeUsage(usage.counts ?? {}, unsaved)
@@ -388,9 +535,11 @@ export default Plugin.define({
               if (command.type === "forget") {
                 await setLearning((draft) => { draft.snapshot = forgetWord(unwrap(draft.snapshot), key) })
                 vocabulary?.forget(key)
+                promptMemory?.forget(key)
                 refreshWindow((value) => value + 1)
-                if (predictor.setPersonal(unwrap(learning.snapshot))) ghost?.invalidate()
+                predictor.setPersonal(unwrap(learning.snapshot))
               }
+              ghost?.invalidate()
               const labels = { add: "Added to dictionary", forget: "Forgot learned word", ignore: "Suggestions blocked", unignore: "Suggestions allowed" }
               notify(`${labels[command.type]}: ${command.word}`)
               return

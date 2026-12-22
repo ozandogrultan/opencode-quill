@@ -5,7 +5,7 @@ const PIECE = new RegExp(`^(?:-{1,2}|${NAME})$`)
 const WORD = /-{0,2}[A-Za-z](?:[A-Za-z0-9._+:-]*[A-Za-z0-9])?/g
 const WHOLE_WORD = /^-{0,2}[A-Za-z](?:[A-Za-z0-9._+:-]*[A-Za-z0-9])?$/
 const OPERATORS = /[|;&<>()]+/
-const SECRET_WORDS = /token|secret|passw|passphrase|\bpass:|\s-pass(?:in|out)?\b|pwd=|bearer|authorization|credential|(?:api|access|private)[-_]?key|cookie\s*[:=]|--cookie|\b(?:curl|wget)\b.*cookie/i
+const SECRET_WORDS = /token|secret|passw|passphrase|\bpass:|\s-pass(?:in|out)?\b|pwd=|bearer|authorization|credential|(?:api|access|private)[-_]?\s*key|cookie\s*[:=]|--cookie|\b(?:curl|wget)\b.*cookie/i
 const SECRET_COMMANDS = /\b(?:redis|valkey)-cli\b.*\s(?:auth|config\s+set\s+(?:requirepass|masterauth)|acl\s+setuser)\b|\brabbitmqctl\b.*\sadd_user\b/i
 const SECRET_SHAPES = new RegExp([
   /\bsk[-_]|\bgh[pousr]_|\bgithub_pat_|\bglpat-|\bxox[abprs]-|\beyJ[\w-]{10,}|\bAKIA[0-9A-Z]{16}/.source,
@@ -24,8 +24,12 @@ function plausible(piece: string): boolean {
 }
 
 export function maskShell(text: string): string {
-  if (SECRET_WORDS.test(text) || SECRET_COMMANDS.test(text) || SECRET_SHAPES.test(text)) return blank(text)
+  if (hasSecret(text)) return blank(text)
   return text.replace(QUOTED, blank).replace(/\S+/g, (token) => token.split(OPERATORS).every(plausible) ? token : blank(token))
+}
+
+export function hasSecret(text: string): boolean {
+  return SECRET_WORDS.test(text) || SECRET_COMMANDS.test(text) || SECRET_SHAPES.test(text)
 }
 
 export function shellWords(text: string, masked = maskShell(text)): Word[] {

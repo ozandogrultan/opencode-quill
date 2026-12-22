@@ -1,4 +1,4 @@
-import { completionQuery } from "./prose"
+import { completionQuery, hasHiddenText, hasVisibleText } from "./prose"
 import type { Prediction, WordPredictor } from "./predictor"
 
 const WORD = /^[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*$/u
@@ -24,7 +24,7 @@ export function phraseTail(predictor: WordPredictor, draft: string, prediction: 
     if (!query?.next) break
     const next = predictor.candidates(query, 1, false, false)[0]
     if (!next || next.replace || next.confidence < MIN_CONFIDENCE || used.has(next.word) || !WORD.test(next.suffix) ||
-      predictor.support(previous, next.word) < MIN_SUPPORT) break
+      hasHiddenText(next.suffix) || hasHiddenText(next.word) || !hasVisibleText(next.suffix) || predictor.support(previous, next.word) < MIN_SUPPORT) break
     used.add(next.word)
     previous = next.word
     tail += " " + next.suffix

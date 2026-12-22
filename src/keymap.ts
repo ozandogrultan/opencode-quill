@@ -8,7 +8,7 @@ export function displayShortcut(shortcuts: readonly string[]): string | undefine
 }
 
 export function completionLayer(options: Options, suggestion: () => Suggestion | undefined): KeymapLayer {
-  const phrases = options.completePhrases
+  const phrases = options.completePhrases || options.completePrompts
   const phraseKeys = phrases ? options.acceptKeys.filter((key) => key.toLowerCase() === "tab") : []
   const wordKeys = phraseKeys.length ? options.acceptKeys.filter((key) => key.toLowerCase() !== "tab") : options.acceptKeys
   return {
@@ -24,7 +24,7 @@ export function completionLayer(options: Options, suggestion: () => Suggestion |
       },
       ...(phraseKeys.length ? [{
         id: "quill.acceptPhrase",
-        title: "Accept phrase suggestion",
+        title: "Accept phrase or prompt suggestion",
         bind: phraseKeys.join(","),
         enabled: () => suggestion()?.visible() === true,
         run: () => {

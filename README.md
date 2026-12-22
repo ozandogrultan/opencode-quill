@@ -104,8 +104,9 @@ A correction looks like this, with only ` → complete` dimmed:
 - **Longer words get broader correction.** From seven letters on, a word with
   one wrong, missing, extra or swapped letter is corrected when one match
   clearly stands out (`probkem` → `problem`), even if the match is less common.
-  Unfamiliar technical words can occasionally match; words you use more than
-  once, or list in `dictionary`, are left alone.
+  The mistake must come after the first letter, except for a swap of the first
+  two letters. Unfamiliar technical words can occasionally match; words you use
+  more than once, or list in `dictionary`, are left alone.
 - **Earlier words are never rewritten.** With learned evidence for
   `please run tests`, typing `please rnu ` can suggest `tests`. Accepting it
   produces `please rnu tests`, leaving `rnu` unchanged.
@@ -208,6 +209,7 @@ Restart OpenCode after editing `cli.json`.
 | `correctTypos` | `boolean` | `true` | Allow spelling, missing-apostrophe and previous-word context repairs in prose. |
 | `correctCasing` | `boolean` | `true` | Use learned capitalization and allow prose completions to change the case of typed letters. |
 | `completePhrases` | `boolean` | `false` | Offer up to two extra prose words. Tab accepts the displayed phrase and Right accepts one word. |
+| `completePrompts` | `boolean` | `false` | Offer the rest of a prompt you have sent before. Tab accepts all of it and Right accepts one word. |
 | `keyboardAware` | `boolean` | `false` | Favor adjacent QWERTY keys when ranking single-letter substitutions. Requires `correctTypos`. |
 | `boostRecent` | `boolean` | `false` | Favor vocabulary from the 16 most recent eligible prompts, with more weight on newer prompts. |
 | `boostProject` | `boolean` | `false` | Favor vocabulary from the active session's OpenCode project. |
@@ -238,6 +240,22 @@ The first word needs 0.7 confidence. Each extra word needs 0.85 confidence
 and at least three observations after the preceding word. Extra words that
 do not fit are omitted. All-caps typing such as `PLEASE RU` does not add
 mixed-case phrase tails. Corrections, the picker and shell mode stay single-word.
+
+With `completePrompts`, typing the start of a prompt you have sent at least
+twice shows the rest of it. Tab inserts the whole prompt without submitting it,
+Right inserts its next word, and Escape declines it until you change the text
+before that point. The prompt and any word suggestions are separate choices:
+cycle or summon opens a picker listing both. It appears after three characters
+inside plain prose, when at least 80% of matching prompts agree and the rest has
+visible text that fits on the current row. Prompts are read from your 100 most
+recent sessions, in every project, when OpenCode starts and stay in memory;
+Quill never writes them to disk. Only plain prose prompts are remembered;
+multi-line prompts, commands, prompts with code, backticks, paths, URLs,
+numbers, symbols, `$` expansions, braces, parentheses or calls, invisible
+text, prompts sent in private periods and text that looks like it contains a
+secret are skipped. A prompt is also hidden
+when it contains a word you ignored or forgot (`forget` lasts until the next
+restart for full prompts). It requires Tab in `acceptKeys`.
 
 The vocabulary boosts use an in-memory window of the 64 newest dated prose
 prompts available from learning and backfill. Each word counts once per
@@ -362,7 +380,8 @@ minus one key for accepting, with a minimum of zero. It excludes picker
 navigation. Dismissals count when you hide a suggestion, not when you close the
 picker.
 
-Counts are split into completions, typo fixes, next words, phrases and shell.
+Counts are split into completions, typo fixes, next words, phrases, full prompts
+and shell.
 They are added to local storage when a prompt runs and when the plugin unloads,
 so they survive restarts. Only numbers and the date counting began are stored.
 Private mode pauses them and `/quill clear` resets them.
@@ -423,7 +442,9 @@ Quill learns from your own submitted prompts, never from assistant output:
   can be restored even when the typed word exists if the contraction has
   repeated evidence and accounts for more than half of the learned continuations
   after the previous word; the contraction is listed first and other completions
-  remain reachable by cycling or summoning. Deletions repair only doubled letters. A final letter
+  remain reachable by cycling or summoning. In the general fallback, deletions
+  repair only doubled letters; the seven-letter repair also accepts a single
+  extra letter. A final letter
   after an otherwise known word does not trigger a longer typo completion
   by substitution alone.
   Equally scored spelling repairs are withheld unless explicitly summoned.

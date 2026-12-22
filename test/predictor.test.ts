@@ -409,6 +409,14 @@ test("longer-word repairs reach learned words and abstain on ambiguous, technica
   expect(complete(new WordPredictor(frequencies, undefined, 0, { correctTypos: false }), "differemt")).toBeUndefined()
 })
 
+test("longer-word repair keeps the first-letter guardrail", () => {
+  const predictor = new WordPredictor([{ word: "problem", count: 1000 }, { word: "unfortunately", count: 1000 }, { word: "elephant", count: 1000 }])
+  expect(complete(predictor, "probkem")).toMatchObject({ word: "problem" })
+  expect(complete(predictor, "prbolem")).toMatchObject({ word: "problem" })
+  expect(complete(predictor, "rpoblem")).toMatchObject({ word: "problem" })
+  for (const typed of ["xroblem", "xproblem", "nfortunately", "rproblem", "lephant"]) expect(complete(predictor, typed), typed).toBeUndefined()
+})
+
 test("prefers confident prefix completions to typo replacements with the bundled vocabulary", () => {
   const predictor = new WordPredictor(frequencies)
   for (const [prefix, word] of [["whate", "whatever"], ["cann", "cannot"], ["wat", "watch"], ["mee", "meet"], ["nad", "nada"]]) {

@@ -41,6 +41,19 @@ function isPrefix(prefix: string): boolean {
   return WORD_PREFIX.test(prefix) && [...prefix].length <= 32
 }
 
+const INVISIBLE = /[\s\p{C}\p{Zl}\p{Zp}\u00AD\u034F\u061C\u115F-\u1160\u17B4-\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8\u{E0000}-\u{E0FFF}]/u
+const MARK = /\p{M}/u
+
+export function hasVisibleText(text: string): boolean {
+  for (const character of text) if (!MARK.test(character) && !INVISIBLE.test(character)) return true
+  return false
+}
+
+export function hasHiddenText(text: string): boolean {
+  for (const character of text) if (character !== " " && character !== "\t" && INVISIBLE.test(character)) return true
+  return false
+}
+
 export function blank(text: string): string {
   return text.replace(/[^\n]/g, " ")
 }

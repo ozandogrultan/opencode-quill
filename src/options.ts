@@ -1,6 +1,6 @@
 import { isWord } from "./prose"
 
-const experiments = ["completePhrases", "keyboardAware", "commandAwareShell", "boostRecent", "boostProject"] as const
+const experiments = ["completePhrases", "completePrompts", "keyboardAware", "commandAwareShell", "boostRecent", "boostProject"] as const
 export type Options = Record<typeof experiments[number], boolean> & {
   enabled: boolean
   completeAtLineEnd: boolean
@@ -90,6 +90,7 @@ export function resolveOptions(input: Readonly<Record<string, unknown>>): Option
     completeAtLineEnd: input.completeAtLineEnd === true,
     completeShell: input.completeShell !== false,
     completePhrases: input.completePhrases === true,
+    completePrompts: input.completePrompts === true,
     keyboardAware: input.keyboardAware === true,
     commandAwareShell: input.commandAwareShell === true,
     boostRecent: input.boostRecent === true,

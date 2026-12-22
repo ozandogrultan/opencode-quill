@@ -233,12 +233,14 @@ function typoWeight(prefix: string, word: string, wholeWord = false, protectEndi
   const full = editKind(prefix, word)
   if (wholeWord && !full) return 0
   if (full === "transpose") return 0.25
+  if (full && !sameHead) return 0
   if (full && prefixLength < 5 && !word.includes("'")) return 0
   if (full === "insert" || full === "delete") return 0.06
   if (full === "substitute") return keyboard && adjacentSubstitution(prefix, word, prefix.length) ? 0.04 * ADJACENT_BOOST : 0.04
   if (prefixLength < 5 || wordLength <= prefixLength) return 0
   const partial = editKind(prefix, word, prefix.length)
   if (partial === "transpose") return 0.06
+  if (!sameHead) return 0
   if (partial === "substitute" && !(protectEnding && word.startsWith(prefixChars.slice(0, -1).join("")))) {
     return keyboard && adjacentSubstitution(prefix, word, prefix.length) ? 0.02 * ADJACENT_BOOST : 0.02
   }
@@ -450,7 +452,10 @@ export class WordPredictor {
         const word = this.vocabulary[index]
         if (!word.startsWith(head)) break
         if (word.length < REPAIR_LENGTH || word.includes("/")) continue
-        if (!editKind(prefix, word) && editKind(word, prefix) !== "insert") continue
+        const kind = editKind(prefix, word)
+        if (prefix[0] !== word[0]) {
+          if (kind !== "transpose") continue
+        } else if (!kind && editKind(word, prefix) !== "insert") continue
         const base = this.score(word, context, true) + 0.003 * Math.min(local.get(word) ?? 0, 3)
         const score = base * 0.04
         sum += score

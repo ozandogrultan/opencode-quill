@@ -1,10 +1,10 @@
-export const USAGE_KINDS = ["completion", "typo", "next", "phrase", "shell"] as const
+export const USAGE_KINDS = ["completion", "typo", "next", "phrase", "prompt", "shell"] as const
 export type UsageKind = typeof USAGE_KINDS[number]
 export type Usage = { shown: number; accepted: number; dismissed: number; saved: number }
 export type UsageCounts = Partial<Record<UsageKind, Usage>>
 
 const LABELS: Record<UsageKind, string> = {
-  completion: "Completions", typo: "Typo fixes", next: "Next words", phrase: "Phrases", shell: "Shell",
+  completion: "Completions", typo: "Typo fixes", next: "Next words", phrase: "Phrases", prompt: "Full prompts", shell: "Shell",
 }
 
 export function emptyUsage(): Usage {
