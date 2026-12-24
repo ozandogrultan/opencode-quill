@@ -610,6 +610,48 @@ test("closing a picker opened with no columns left restores automatic suggestion
   expect(fixture.captureCharFrame()).not.toContain("complete")
 })
 
+test("a selection that closes a picker with no columns left discards its summoned words", async () => {
+  const fixture = await setup("please please comp", 20, false, () => false, 4, "Ctrl+Y")
+  spyOn(fixture.predictor, "candidates").mockImplementation((_query, _limit, summoned) =>
+    summoned ? [{ word: "complete", suffix: "lete", confidence: 0.1 }] : [])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  fixture.view.selected = true
+  fixture.editor.requestRender()
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  fixture.view.selected = false
+  fixture.resize(60, 8)
+  fixture.editor.parent!.width = 60
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.captureCharFrame()).not.toContain("complete")
+})
+
+test("a next-word picker closed by shrinking to no columns left does not reopen", async () => {
+  const fixture = await setup("please please now ", 60, false, () => false, 5, "Ctrl+Y")
+  spyOn(fixture.predictor, "candidates").mockImplementation((_query, _limit, summoned) => summoned ? [
+    { word: "complete", suffix: "complete", confidence: 0.1 },
+    { word: "compare", suffix: "compare", confidence: 0.1 },
+  ] : [])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  for (const width of [20, 60]) {
+    fixture.resize(width, 8)
+    fixture.editor.parent!.width = width
+    await fixture.renderOnce()
+    if (width === 20) expect(fixture.editor.visualCursor.visualCol).toBe(fixture.editor.width)
+    expect(fixture.ghost.visible()).toBe(false)
+    expect(fixture.captureCharFrame()).not.toContain("comp")
+  }
+})
+
 test("the inline counter matches cycling when a word is too wide for the picker", async () => {
   const fixture = await setup("comp", 24, false, () => true, 6, "Ctrl+Y")
   spyOn(fixture.predictor, "candidates").mockReturnValue([

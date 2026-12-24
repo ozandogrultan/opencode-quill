@@ -333,7 +333,8 @@ export class ComposerGhost {
     const offset = this.offset(text)
     let prediction = this.prediction(text, offset)
     if (!prediction) {
-      if (this.memo) this.memo.picker = false
+      if (this.memo?.picker && this.atEdge()) this.memo = undefined
+      else if (this.memo) this.memo.picker = false
       this.shown = undefined
       return
     }
@@ -350,6 +351,7 @@ export class ComposerGhost {
     const choices = this.selections(memo)
     const fitting = choices.length > 1 || memo.picker ? this.available(memo) : []
     if (memo.picker && !fitting.length) {
+      if (edge) this.memo = undefined
       this.shown = undefined
       return
     }
