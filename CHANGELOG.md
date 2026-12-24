@@ -4,6 +4,12 @@ All notable changes are documented in this file using
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
+## [0.13.1] - 2026-12-24
+
+### Fixed
+
+- **composer:** Keep word completions visible at the right edge (#67)
+
 ## [0.13.0] - 2026-12-22
 
 ### Added
@@ -300,6 +306,7 @@ All notable changes are documented in this file using
 - `/quill` command and command palette action to toggle autocomplete.
 - Local installer script, full test suite, CI workflows, and release tooling.
 
+[0.13.1]: https://github.com/ozandogrultan/opencode-quill/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/ozandogrultan/opencode-quill/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ozandogrultan/opencode-quill/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ozandogrultan/opencode-quill/compare/v0.10.11...v0.11.0
