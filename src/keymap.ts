@@ -57,7 +57,9 @@ export function completionLayer(options: Options, suggestion: () => Suggestion |
         enabled: () => suggestion()?.pickerVisible() === true,
         run: () => {
           const current = suggestion()
-          return current?.pickerVisible() && current.cycle(direction) ? undefined : false
+          if (!current?.pickerVisible()) return false
+          current.cycle(direction)
+          return undefined
         },
       })),
     ],

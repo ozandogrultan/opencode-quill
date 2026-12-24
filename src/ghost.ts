@@ -39,6 +39,7 @@ type CandidateMemo = {
   summoned: boolean
   prefix: string
   picker: boolean
+  edge?: boolean
   tail?: string
   prompt?: Prediction
 }
@@ -48,8 +49,11 @@ type PaintedSuggestion = {
   prediction: Prediction
   tail: string
   kind: UsageKind
-  picker?: { geometry: string; drawn: boolean }
+  geometry: string
+  picker?: { drawn: boolean }
 }
+
+const graphemes = new Intl.Segmenter()
 
 export function dimGhostColor(muted: RGBA): RGBA {
   return RGBA.fromValues(muted.r, muted.g, muted.b, muted.a * 0.55)
@@ -150,12 +154,49 @@ export class ComposerGhost {
     return chosen
   }
 
-  private room(): number {
+  private columnsLeft(): number | undefined {
     const cursor = this.editor.visualCursor
     const x = this.editor.screenX + cursor.visualCol
     const y = this.editor.screenY + cursor.visualRow
-    if (x < 0 || y < 0 || y >= this.renderer.height || cursor.visualRow < 0 || cursor.visualRow >= this.editor.height) return 0
+    if (x < 0 || y < 0 || y >= this.renderer.height || cursor.visualRow < 0 || cursor.visualRow >= this.editor.height) return
     return Math.min(this.editor.width - cursor.visualCol, this.renderer.width - x)
+  }
+
+  private room(): number {
+    return Math.max(0, this.columnsLeft() ?? 0)
+  }
+
+  private atEdge(): boolean {
+    return this.columnsLeft() === 0
+  }
+
+  private clippable(memo: CandidateMemo, prediction: Prediction): boolean {
+    return !!memo.prefix && prediction !== memo.prompt && !prediction.replace && !/\s/.test(prediction.suffix) &&
+      this.editor.editBuffer.measureText(prediction.suffix) > 0 && hasVisibleText(prediction.suffix) && !hasHiddenText(prediction.suffix)
+  }
+
+  private selectable(memo: CandidateMemo, prediction: Prediction): boolean {
+    if (this.fits(prediction)) return true
+    return (this.room() > 0 || (memo.picker && this.atEdge())) && this.clippable(memo, prediction)
+  }
+
+  private available(memo: CandidateMemo): Prediction[] {
+    const choices = this.selections(memo).filter((candidate) => this.selectable(memo, candidate))
+    const edge = this.atEdge()
+    const listed = choices.filter((candidate) => candidate === memo.prompt || this.pickerLayout(memo, [candidate]))
+    if (edge) listed.splice(Math.max(0, this.editor.screenY - 2))
+    return listed.length > (edge ? 0 : 1) && this.pickerLayout(memo, listed) ? listed : choices
+  }
+
+  private clip(text: string, room: number): string {
+    const measure = (value: string) => this.editor.editBuffer.measureText(value)
+    if (measure(text) <= room) return text
+    let clipped = ""
+    for (const { segment } of graphemes.segment(text)) {
+      if (measure(clipped + segment) > room - 1) break
+      clipped += segment
+    }
+    return `${clipped}…`
   }
 
   private fits(prediction: Prediction): boolean {
@@ -229,29 +270,36 @@ export class ComposerGhost {
     return this.current(this.memo)
   }
 
-  private pickerGeometry(): string {
+  private geometry(): string {
     const { visualCol, visualRow } = this.editor.visualCursor
     return [this.renderer.width, this.renderer.height, this.editor.screenX, this.editor.screenY,
       this.editor.width, visualCol, visualRow].join(":")
   }
 
-  private paintPicker(buffer: OptimizedBuffer, x: number, y: number, fitting: Prediction[], prediction: Prediction, options: Alternatives): boolean {
-    const memo = this.memo!
-    const { prefix } = memo
-    const prefixWidth = this.editor.editBuffer.measureText(prefix)
-    const cursor = this.editor.visualCursor
-    const anchor = this.editor.screenY
-    if (cursor.visualCol < prefixWidth || anchor < fitting.length + 2) return false
-    const terms = fitting.map((candidate) => candidate === memo.prompt ? memo.text + candidate.suffix : candidate.replace ? candidate.suffix : prefix + candidate.suffix)
+  private pickerLayout(memo: CandidateMemo, choices: Prediction[]): { terms: string[]; termWidth: number; left: number; right: number } | undefined {
     const measure = (text: string) => this.editor.editBuffer.measureText(text)
+    if (this.editor.visualCursor.visualCol < measure(memo.prefix) || this.editor.screenY < choices.length + 2) return
+    const terms = choices.map((candidate) => candidate === memo.prompt ? memo.text + candidate.suffix : candidate.replace ? candidate.suffix : memo.prefix + candidate.suffix)
     const termWidth = Math.max(...terms.map(measure)) + 6
     const left = Math.max(0, this.editor.screenX)
-    const right = Math.min(buffer.width, this.editor.screenX + this.editor.width)
-    if (termWidth > Math.min(48, right - left)) return false
+    const right = Math.min(this.renderer.width, this.editor.screenX + this.editor.width)
+    return termWidth > Math.min(48, right - left) ? undefined : { terms, termWidth, left, right }
+  }
+
+  private paintPicker(buffer: OptimizedBuffer, x: number, y: number, fitting: Prediction[], prediction: Prediction, options: Alternatives): boolean {
+    const memo = this.memo!
+    const layout = this.pickerLayout(memo, fitting)
+    if (!layout) return false
+    const { terms, termWidth, left, right } = layout
+    const measure = (text: string) => this.editor.editBuffer.measureText(text)
+    const prefixWidth = measure(memo.prefix)
+    const anchor = this.editor.screenY
     const start = Math.max(left, Math.min(x - prefixWidth - 4, right - termWidth))
-    const fullHelp = ["↑/↓ move", options.accept && `${options.accept} accept`, options.dismiss && `${options.dismiss} close`].filter(Boolean).join(" · ")
+    const move = fitting.length > 1 ? "↑/↓ move" : ""
+    const accept = options.accept && `${options.accept} accept`
+    const fullHelp = [move, accept, options.dismiss && `${options.dismiss} close`].filter(Boolean).join(" · ")
     const help = anchor > fitting.length + 2
-      ? [fullHelp, "↑/↓ move"].find((label) => measure(label) + 4 <= Math.min(48, right - start))
+      ? [fullHelp, move || accept || ""].find((label) => measure(label) + 4 <= Math.min(48, right - start))
       : undefined
     const width = Math.max(termWidth, help ? measure(help) + 4 : 0)
     const height = fitting.length + Number(!!help) + 2
@@ -284,45 +332,64 @@ export class ComposerGhost {
     }
     const text = this.editor.plainText
     const offset = this.offset(text)
-    const prediction = this.prediction(text, offset)
+    let prediction = this.prediction(text, offset)
     if (!prediction) {
-      if (this.memo) this.memo.picker = false
+      if (this.memo?.picker && this.memo.edge) this.memo = undefined
+      else if (this.memo) this.memo.picker = false
       this.shown = undefined
       return
     }
     const cursor = this.editor.visualCursor
     const room = this.room()
-    if (!this.fits(prediction)) {
+    const memo = this.memo!
+    if (!memo.picker && !this.selectable(memo, prediction)) {
       this.shown = undefined
       return
     }
-    const tail = this.phrase(this.memo!, prediction)
-    const ghost = (prediction.replace ? ` → ${prediction.suffix}` : prediction.suffix) + tail
+    const edge = this.atEdge()
+    memo.edge = edge
     const x = this.editor.screenX + cursor.visualCol
     const y = this.editor.screenY + cursor.visualRow
-    const memo = this.memo!
     const choices = this.selections(memo)
-    const fitting = choices.length > 1 ? choices.filter((candidate) => this.fits(candidate)) : []
-    const options = fitting.length > 1 ? this.alternatives?.() : undefined
-    const attempted = memo.picker && fitting.length > 1
+    const fitting = choices.length > 1 || memo.picker ? this.available(memo) : []
+    if (memo.picker && !fitting.length) {
+      if (edge) this.memo = undefined
+      this.shown = undefined
+      return
+    }
+    if (memo.picker && !fitting.includes(prediction)) {
+      prediction = fitting[0]
+      memo.index = choices.indexOf(prediction)
+    }
+    const tail = this.phrase(memo, prediction)
+    const options = fitting.length > 1 || edge ? this.alternatives?.() : undefined
+    const attempted = memo.picker && (fitting.length > 1 || edge)
     const picker = !!options && attempted && this.paintPicker(buffer, x, y, fitting, prediction, options)
-    buffer.pushScissorRect(x, y, room, 1)
-    try {
-      const color = this.color()
-      buffer.drawText(ghost, x, y, color, this.editor.backgroundColor)
-      if (options && !picker && (options.summon || options.cycle || memo.picker)) {
-        const counter = `  ${fitting.indexOf(prediction) + 1}/${fitting.length}`
-        const width = this.editor.editBuffer.measureText(ghost)
-        if (width + this.editor.editBuffer.measureText(counter) <= room) {
-          buffer.drawText(counter, x + width, y, dimGhostColor(color), this.editor.backgroundColor)
+    if (edge && !picker) {
+      this.memo = undefined
+      this.shown = undefined
+      return
+    }
+    if (!edge) {
+      const ghost = this.clip((prediction.replace ? ` → ${prediction.suffix}` : prediction.suffix) + tail, room)
+      buffer.pushScissorRect(x, y, room, 1)
+      try {
+        const color = this.color()
+        buffer.drawText(ghost, x, y, color, this.editor.backgroundColor)
+        if (options && !picker && fitting.includes(prediction) && (options.summon || options.cycle || memo.picker)) {
+          const counter = `  ${fitting.indexOf(prediction) + 1}/${fitting.length}`
+          const width = this.editor.editBuffer.measureText(ghost)
+          if (width + this.editor.editBuffer.measureText(counter) <= room) {
+            buffer.drawText(counter, x + width, y, dimGhostColor(color), this.editor.backgroundColor)
+          }
         }
+      } finally {
+        buffer.popScissorRect()
       }
-    } finally {
-      buffer.popScissorRect()
     }
     const kind = this.kind(memo, prediction, tail)
     this.countShown(memo, prediction, kind)
-    this.shown = { memo, prediction, tail, kind, picker: attempted ? { geometry: this.pickerGeometry(), drawn: picker } : undefined }
+    this.shown = { memo, prediction, tail, kind, geometry: this.geometry(), picker: attempted ? { drawn: picker } : undefined }
   }
 
   accept(): boolean {
@@ -339,7 +406,7 @@ export class ComposerGhost {
     const { memo } = shown
     const prediction = this.current(memo)
     if (!prediction) return false
-    if (prediction !== shown.prediction && (!this.pickerVisible() || !this.fits(prediction))) {
+    if (prediction !== shown.prediction && (!this.pickerVisible() || !this.selectable(memo, prediction))) {
       this.editor.requestRender()
       return true
     }
@@ -384,6 +451,7 @@ export class ComposerGhost {
       if (usage) usage.dismissed++
     }
     memo.picker = false
+    if (this.atEdge()) this.memo = undefined
     this.shown = undefined
     this.editor.requestRender()
     return true
@@ -393,27 +461,25 @@ export class ComposerGhost {
     const shown = this.shown
     if (this.disposed || !shown || shown.memo !== this.memo || !eligibleComposer(this.view())) return false
     const { memo, prediction } = shown
-    return this.editor.plainText === memo.text && this.offset(memo.text) === memo.offset &&
-      this.marksKey() === memo.marks && this.active() === memo.predictor && memo.predictor.modelRevision === memo.revision && this.fits(prediction)
+    return shown.geometry === this.geometry() && this.editor.plainText === memo.text && this.offset(memo.text) === memo.offset &&
+      this.marksKey() === memo.marks && this.active() === memo.predictor && memo.predictor.modelRevision === memo.revision && this.selectable(memo, prediction)
   }
 
   canCycle(): boolean {
     if (!this.visible()) return false
     const memo = this.memo!
     const shown = this.current(memo)
-    return this.selections(memo).some((candidate) => candidate !== shown && this.fits(candidate))
+    return this.available(memo).some((candidate) => candidate !== shown)
   }
 
   pickerVisible(): boolean {
-    const picker = this.shown?.picker
-    return picker?.drawn === true && this.visible() && picker.geometry === this.pickerGeometry()
+    return this.shown?.picker?.drawn === true && this.visible()
   }
 
   summon(): boolean {
-    if (this.visible()) {
-      if (!this.canCycle()) return false
-      const picker = this.shown!.picker
-      if (picker && picker.geometry === this.pickerGeometry()) return this.cycle(1)
+    if (this.pickerVisible() && !this.canCycle()) return true
+    if (this.canCycle()) {
+      if (this.shown!.picker) return this.cycle(1)
       const memo = this.memo!
       const index = this.shown ? this.selections(memo).indexOf(this.shown.prediction) : -1
       memo.index = index >= 0 ? index : 0
@@ -425,24 +491,31 @@ export class ComposerGhost {
     const text = this.editor.plainText
     const offset = this.offset(text)
     const automatic = this.prediction(text, offset)
-    if (automatic && this.fits(automatic)) {
+    const inline = automatic && !this.atEdge() && this.selectable(this.memo!, automatic) ? automatic : undefined
+    if (inline) {
       const memo = this.memo!
-      const current = this.current(memo)
-      if (!this.selections(memo).some((candidate) => candidate !== current && this.fits(candidate))) return false
-      memo.picker = true
-      this.editor.requestRender()
-      return true
+      if (this.selections(memo).some((candidate) => candidate !== inline && this.selectable(memo, candidate))) {
+        memo.picker = true
+        this.editor.requestRender()
+        return true
+      }
+      if (this.fits(inline)) return false
     }
     const predictor = this.active()
     const marks = this.editor.extmarks.getAll()
     const query = completionQuery(text, offset, this.protectedRanges(marks), this.completeAtLineEnd, predictor.grammar)
     if (!query) return false
     const allowReplacement = marks.length === 0 && offset === text.length
-    const predictions = predictor.candidates(query, 5, true, allowReplacement).filter((prediction) =>
-      (allowReplacement || !prediction.replace) && this.fits(prediction))
-    if (!predictions.length) return false
+    const edge = this.atEdge()
+    const memo: CandidateMemo = { text, offset, marks: this.marksKey(), revision: predictor.modelRevision, predictor, predictions: [], index: 0, summoned: true, prefix: query.prefix, picker: edge, edge }
+    memo.predictions = predictor.candidates(query, 5, true, allowReplacement).filter((prediction) =>
+      (allowReplacement || !prediction.replace) && this.selectable(memo, prediction))
+    if (inline && memo.predictions.length < 2) return false
+    if (inline) memo.index = Math.max(0, memo.predictions.findIndex((candidate) => candidate.word === inline.word))
+    if (!memo.predictions.length || (edge && (!this.alternatives || !this.pickerLayout(memo, this.available(memo))))) return false
+    memo.picker = edge || memo.predictions.length > 1
     this.dismissed = undefined
-    this.memo = { text, offset, marks: this.marksKey(), revision: predictor.modelRevision, predictor, predictions, index: 0, summoned: true, prefix: query.prefix, picker: predictions.length > 1 }
+    this.memo = memo
     this.editor.requestRender()
     return true
   }
@@ -452,7 +525,7 @@ export class ComposerGhost {
     const memo = this.memo!
     const choices = this.selections(memo)
     const shown = choices.indexOf(this.current(memo) ?? choices[0])
-    const fitting = choices.map((candidate, index) => this.fits(candidate) ? index : -1).filter((index) => index >= 0)
+    const fitting = this.available(memo).map((candidate) => choices.indexOf(candidate))
     if (fitting.length < 2) return false
     const position = fitting.indexOf(shown)
     memo.index = position < 0

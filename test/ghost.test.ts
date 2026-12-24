@@ -199,13 +199,13 @@ test("line-end dismissal does not suppress suggestions at a different logical li
   expect(fixture.ghost.visible()).toBe(true)
 })
 
-test.each([13, 14, 16])("line-end ghost never overwrites the next logical line when width is %s", async (width) => {
+test.each([[13, "please comp"], [14, "please comp…"], [16, "please comple…"]] as const)("line-end ghost never overwrites the next logical line when width is %s", async (width, line) => {
   const fixture = await setup("please comp\nright", width, true)
   fixture.editor.cursorOffset = 11
   await fixture.renderOnce()
-  expect(fixture.ghost.visible()).toBe(false)
-  expect(fixture.ghost.accept()).toBe(false)
-  expect(fixture.captureCharFrame()).toContain("right")
+  expect(fixture.captureCharFrame().split("\n").slice(1, 3).map((row) => row.trim())).toEqual([line, "right"])
+  expect(fixture.ghost.accept()).toBe(width > 13)
+  expect(fixture.editor.plainText).toBe(width > 13 ? "please complete\nright" : "please comp\nright")
 })
 
 test("cycles confident alternatives without editing, wraps, and accepts with native undo", async () => {
@@ -514,17 +514,272 @@ test("unchanged redraws reuse ranked candidates and a changed model refreshes th
   expect(candidates).toHaveBeenCalledTimes(2)
 })
 
-test("cycling does not hide the current ghost behind an alternative that cannot fit", async () => {
+test("cycling to an alternative wider than the row shows it clipped", async () => {
   const fixture = await setup("please comp", 17)
   const model = new PersonalModel()
   model.observe(Array.from({ length: 10 }, (_, index) => ({ id: String(index), text: index < 6 ? "please complete" : "please complicated" })))
   fixture.predictor.setPersonal(model.snapshot())
   await fixture.renderOnce()
-  expect(fixture.ghost.cycle(1)).toBe(false)
+  expect(fixture.ghost.cycle(1)).toBe(true)
   await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("please complic…")
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please complicated")
+})
+
+test.each([[3, "le…"], [2, "l…"], [1, "…"]] as const)("a completion wider than the %i columns left is clipped and accepted whole", async (room, clipped) => {
+  const fixture = await setup("please comp", 13 + room)
+  expect(fixture.captureCharFrame()).toContain(`please comp${clipped}`)
+  expect(fixture.editor.plainText).toBe("please comp")
+  expect(fixture.ghost.accept()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.editor.plainText).toBe("please complete")
+  expect(fixture.captureCharFrame().split("\n")[2].trim()).toBe("complete")
+})
+
+test("next words and corrections wider than the row stay hidden", async () => {
+  const fixture = await setup("please ", 12)
+  const candidates = spyOn(fixture.predictor, "candidates").mockReturnValue([{ word: "complete", suffix: "complete", confidence: 1 }])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  fixture.editor.setText("cmplete")
+  fixture.editor.gotoBufferEnd()
+  candidates.mockReturnValue([{ word: "complete", suffix: "complete", confidence: 1, replace: 7 }])
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(false)
+})
+
+test("summon opens the picker when no columns are left, even for one completion", async () => {
+  const fixture = await setup("please comp", 13, false, () => false, 4, "Ctrl+Y")
+  fixture.resize(20, 8)
+  fixture.editor.parent!.width = 20
+  fixture.editor.setText("please please comp")
+  fixture.editor.gotoBufferEnd()
+  await fixture.renderOnce()
+  expect(fixture.editor.visualCursor.visualCol).toBe(fixture.editor.width)
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.captureCharFrame()).toContain("› complete")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.captureCharFrame()).not.toContain("›")
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please please complete")
+})
+
+test("closing a picker opened with no columns left restores automatic suggestions", async () => {
+  const fixture = await setup("please please comp", 20, false, () => false, 3, "Ctrl+Y")
+  const automatic = [
+    { word: "complete", suffix: "lete", confidence: 0.4 },
+    { word: "compare", suffix: "are", confidence: 0.3 },
+    { word: "company", suffix: "any", confidence: 0.3 },
+  ]
+  const candidates = spyOn(fixture.predictor, "candidates").mockReturnValue(automatic)
+  const reopen = async (width: number) => {
+    fixture.resize(width, 8)
+    fixture.editor.parent!.width = width
+    await fixture.renderOnce()
+  }
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› complete")
+  expect(fixture.captureCharFrame()).not.toContain("compare")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await reopen(60)
+  expect(fixture.captureCharFrame()).toContain("please please complete  1/3")
+  expect(fixture.ghost.canCycle()).toBe(true)
+  await reopen(20)
+  candidates.mockImplementation((_query, _limit, summoned) => summoned ? automatic : [])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await reopen(60)
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.captureCharFrame()).not.toContain("complete")
+})
+
+test.each([true, false])("summon finds other words when the only automatic one is clipped (painted: %s)", async (painted) => {
+  const fixture = await setup("please please comp", 23, false, () => false, 6, "Ctrl+Y")
+  const predictor = new WordPredictor([{ word: "complicated", count: 100 }, { word: "company", count: 10 }, { word: "compare", count: 10 }])
+  const ranked = predictor.candidates.bind(predictor)
+  spyOn(fixture.predictor, "candidates").mockImplementation(ranked)
+  fixture.ghost.invalidate()
+  if (painted) {
+    await fixture.renderOnce()
+    expect(fixture.captureCharFrame()).toContain("compli…")
+  }
+  expect(fixture.ghost.canCycle()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.captureCharFrame()).toContain("› complicated")
+  expect(fixture.captureCharFrame()).toContain("company")
+  expect(fixture.captureCharFrame()).toContain("compare")
+  expect(fixture.ghost.cycle(1)).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toMatch(/^please please comp(any|are)$/)
+})
+
+test("summon falls through when a clipped word has no alternatives", async () => {
+  const fixture = await setup("please comp", 16, false, () => false, 6, "Ctrl+Y")
+  expect(fixture.captureCharFrame()).toContain("please comple…")
+  expect(fixture.ghost.summon()).toBe(false)
   expect(fixture.ghost.visible()).toBe(true)
   expect(fixture.ghost.accept()).toBe(true)
   expect(fixture.editor.plainText).toBe("please complete")
+})
+
+test.each([0, 1])("a selection that moves the cursor by %i and closes a picker with no columns left discards its summoned words", async (moved) => {
+  const fixture = await setup("please please comp", 20, false, () => false, 4, "Ctrl+Y")
+  spyOn(fixture.predictor, "candidates").mockImplementation((_query, _limit, summoned) =>
+    summoned ? [{ word: "complete", suffix: "lete", confidence: 0.1 }] : [])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  fixture.view.selected = true
+  fixture.editor.cursorOffset -= moved
+  fixture.editor.requestRender()
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  fixture.view.selected = false
+  fixture.editor.gotoBufferEnd()
+  fixture.resize(60, 8)
+  fixture.editor.parent!.width = 60
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.captureCharFrame()).not.toContain("complete")
+})
+
+test("a next-word picker closed by shrinking to no columns left does not reopen", async () => {
+  const fixture = await setup("please please now ", 60, false, () => false, 5, "Ctrl+Y")
+  spyOn(fixture.predictor, "candidates").mockImplementation((_query, _limit, summoned) => summoned ? [
+    { word: "complete", suffix: "complete", confidence: 0.1 },
+    { word: "compare", suffix: "compare", confidence: 0.1 },
+  ] : [])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  for (const width of [20, 60]) {
+    fixture.resize(width, 8)
+    fixture.editor.parent!.width = width
+    await fixture.renderOnce()
+    if (width === 20) expect(fixture.editor.visualCursor.visualCol).toBe(fixture.editor.width)
+    expect(fixture.ghost.visible()).toBe(false)
+    expect(fixture.captureCharFrame()).not.toContain("comp")
+  }
+})
+
+test("the inline counter matches cycling when a word is too wide for the picker", async () => {
+  const fixture = await setup("comp", 24, false, () => true, 6, "Ctrl+Y")
+  spyOn(fixture.predictor, "candidates").mockReturnValue([
+    { word: "compartmentalization", suffix: "artmentalization", confidence: 0.4 },
+    { word: "complete", suffix: "lete", confidence: 0.3 },
+    { word: "compare", suffix: "are", confidence: 0.3 },
+  ])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› complete")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("complete  1/2")
+  expect(fixture.ghost.cycle(-1)).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› compare")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("compare  2/2")
+})
+
+test("summon falls through when no columns are left and the picker has no room", async () => {
+  const fixture = await setup("please comp", 13, false, () => false, 1, "Ctrl+Y")
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(false)
+  expect(fixture.ghost.visible()).toBe(false)
+})
+
+test("a resize invalidates a painted suggestion until the next redraw", async () => {
+  const fixture = await setup("please please comp", 40, false, () => false, 4, "Ctrl+Y")
+  fixture.resize(20, 8)
+  await fixture.renderOnce()
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  fixture.resize(40, 8)
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.ghost.accept()).toBe(false)
+  expect(fixture.ghost.dismiss()).toBe(false)
+  expect(fixture.ghost.cycle(1)).toBe(false)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("please please complete")
+  fixture.resize(22, 8)
+  expect(fixture.ghost.accept()).toBe(false)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("please please compl…")
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please please complete")
+})
+
+test.each([0, 2])("the picker leaves out a word too wide for its box when it ranks at %i", async (rank) => {
+  const fixture = await setup("please comp", 17, false, () => true, 6, "Ctrl+Y")
+  const predictions = [
+    { word: "complete", suffix: "lete", confidence: 0.4 },
+    { word: "compare", suffix: "are", confidence: 0.3 },
+  ]
+  predictions.splice(rank, 0, { word: "complication", suffix: "lication", confidence: 0.3 })
+  spyOn(fixture.predictor, "candidates").mockReturnValue(predictions)
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.captureCharFrame()).toContain("› complete")
+  expect(fixture.captureCharFrame()).not.toContain("complication")
+  for (const selected of ["› compare", "› complete"]) {
+    expect(fixture.ghost.cycle(1)).toBe(true)
+    await fixture.renderOnce()
+    expect(fixture.captureCharFrame()).toContain(selected)
+  }
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please complete")
+})
+
+test("a one-item picker absorbs Up, Down and summon without a move hint", async () => {
+  const fixture = await setup("please please please comp", 27, false, () => false, 5, "Ctrl+Y")
+  const commands = completionLayer(resolveOptions({ summonKeys: ["ctrl+y"] }), () => fixture.ghost).commands!
+  const arrows = commands.filter((command) => command.bind === "down" || command.bind === "up")
+  expect(arrows).toHaveLength(2)
+  for (const arrow of arrows) expect(arrow.run()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.captureCharFrame()).toContain("Tab accept")
+  expect(fixture.captureCharFrame()).not.toContain("move")
+  for (const command of [...arrows, commands.find((command) => command.id === "quill.summon")!]) {
+    expect(command.run()).toBeUndefined()
+    await fixture.renderOnce()
+    expect(fixture.ghost.pickerVisible()).toBe(true)
+  }
+  expect(fixture.editor.plainText).toBe("please please please comp")
 })
 
 test("screen clipping and resize before repaint invalidate visible acceptance", async () => {
@@ -559,14 +814,14 @@ test.each(["😊", "漢字", "e\u0301"])("Unicode attachment offsets and metadat
   expect(fixture.ghost.visible()).toBe(false)
 })
 
-test("wrapped, scrolled and resized cursor rows paint only when the whole ghost fits", async () => {
+test("wrapped, scrolled and resized cursor rows clip a ghost that does not fit", async () => {
   const fixture = await setup("first line\nsecond line\nthird line\nplease comp", 30)
   expect(fixture.editor.visualCursor.visualRow).toBeLessThan(fixture.editor.height)
   expect(fixture.captureCharFrame()).toContain("please complete")
   fixture.resize(16, 8)
   fixture.editor.parent!.width = 16
   await fixture.renderOnce()
-  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.captureCharFrame()).toContain("please comple…")
   fixture.resize(30, 8)
   fixture.editor.parent!.width = 30
   await fixture.renderOnce()
@@ -770,9 +1025,9 @@ test("dismissal falls through after a cursor move before rendering", async () =>
   expect(fixture.ghost.dismiss()).toBe(true)
 })
 
-test("hides and refuses a suggestion that does not fit the cursor row", async () => {
-  const fixture = await setup("please comp", 16)
-  expect(fixture.captureCharFrame()).not.toContain("please compl")
+test("hides and refuses a completion when no columns are left", async () => {
+  const fixture = await setup("please comp", 13)
+  expect(fixture.captureCharFrame()).not.toContain("…")
   expect(fixture.ghost.visible()).toBe(false)
   expect(fixture.ghost.accept()).toBe(false)
   expect(fixture.editor.plainText).toBe("please comp")
@@ -1075,6 +1330,9 @@ test("phrase acceptance never inserts text that is no longer visible after a res
   const fixture = await phraseSetup("please ru")
   expect(fixture.captureCharFrame()).toContain("please run the tests")
   fixture.renderer.resize(17, 8)
+  expect(fixture.ghost.acceptPhrase()).toBe(false)
+  expect(fixture.editor.plainText).toBe("please ru")
+  await fixture.renderOnce()
   expect(fixture.ghost.acceptPhrase()).toBe(true)
   expect(fixture.editor.plainText).not.toContain("tests")
 })
@@ -1313,4 +1571,25 @@ test("full prompts fall back to words when they do not fit or the draft is not p
   marked.editor.extmarks.create({ start: 0, end: 6 })
   await marked.renderOnce()
   expect(marked.captureCharFrame()).not.toContain("full suite")
+})
+
+test("shrinking an open picker moves the selection off a full prompt that no longer fits", async () => {
+  const fixture = await promptSetup("please ru", 60, undefined, 6)
+  spyOn(fixture.predictor, "candidates").mockReturnValue([
+    { word: "run", suffix: "n", confidence: 0.6 },
+    { word: "rust", suffix: "st", confidence: 0.4 },
+  ])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› please run the full suite again")
+  fixture.resize(24, 9)
+  fixture.editor.parent!.width = 24
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.captureCharFrame()).toContain("› run")
+  expect(fixture.captureCharFrame()).toContain("please run")
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run")
 })

@@ -74,6 +74,11 @@ The suggestion appears dimmed at the cursor, at the end of the draft or an
 opt-in logical line end. It is not part of the editable text until you press
 <kbd>Tab</kbd> or <kbd>→</kbd>.
 
+Near the right edge, a word completion that doesn't fit is cut short with `…`;
+accepting it inserts the whole word. With no columns left, nothing is shown
+inline, but a configured summon key opens the picker if there is room above the
+composer. Next words, corrections and full prompts appear only when they fit.
+
 | Kind | Your draft | Dimmed suggestion | Draft after acceptance |
 | --- | --- | --- | --- |
 | Word completion | `please comp` | `lete` | `please complete` |
@@ -286,7 +291,7 @@ commands are never executed to discover flags.
 `completeAtLineEnd` uses prose context only up to the cursor while checking
 code and attachment ranges across the full draft. It inserts only missing
 letters or a next word, without replacing typed text. Typo and casing
-replacements remain limited to chip-free draft ends. The suggestion must fit
+replacements remain limited to chip-free draft ends. The suggestion stays on
 the visible cursor row; it never overwrites the next line. Acceptance preserves
 later lines, attachment metadata, host callbacks, and native undo/redo.
 
@@ -315,8 +320,11 @@ For direct cycling, optionally set `cycleNextKeys` to `["alt+n"]` and
 even without a summon key. If there isn't room above the word, the cycle keys
 still work inline. With a summon key, pressing it again selects the next
 alternative, with or without the picker drawn.
-Cycling skips suggestions that don't fit on the cursor row. Up and Down keep
-their normal behavior when no picker is visible.
+Cycling skips next words, corrections and prompts that don't fit on the cursor
+row; longer word completions are cut short with `…`. Up and Down keep
+their normal behavior when no picker is visible. Words too wide for the picker
+box are left out of it, the inline counter and cycling whenever the picker can be
+drawn.
 
 Each key may be bound to only one action, keys must not contain commas, and
 `up` and `down` are reserved for the picker.
@@ -373,7 +381,8 @@ Turning Quill back on can backfill messages sent while it was off.
 
 ### Usage counters
 
-Quill counts a candidate once per suggestion list when it appears inline.
+Quill counts a candidate once per suggestion list when it appears inline or is
+highlighted in the picker.
 Redraws and cycling back to the same candidate do not increase the count.
 Estimated keys saved counts the extra characters inserted on acceptance,
 minus one key for accepting, with a minimum of zero. It excludes picker
