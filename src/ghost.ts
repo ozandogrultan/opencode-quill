@@ -39,6 +39,7 @@ type CandidateMemo = {
   summoned: boolean
   prefix: string
   picker: boolean
+  edge?: boolean
   tail?: string
   prompt?: Prediction
 }
@@ -333,7 +334,7 @@ export class ComposerGhost {
     const offset = this.offset(text)
     let prediction = this.prediction(text, offset)
     if (!prediction) {
-      if (this.memo?.picker && this.atEdge()) this.memo = undefined
+      if (this.memo?.picker && this.memo.edge) this.memo = undefined
       else if (this.memo) this.memo.picker = false
       this.shown = undefined
       return
@@ -346,6 +347,7 @@ export class ComposerGhost {
       return
     }
     const edge = this.atEdge()
+    memo.edge = edge
     const x = this.editor.screenX + cursor.visualCol
     const y = this.editor.screenY + cursor.visualRow
     const choices = this.selections(memo)
@@ -475,8 +477,8 @@ export class ComposerGhost {
   }
 
   summon(): boolean {
-    if (this.visible()) {
-      if (!this.canCycle()) return this.pickerVisible()
+    if (this.pickerVisible() && !this.canCycle()) return true
+    if (this.canCycle()) {
       if (this.shown!.picker) return this.cycle(1)
       const memo = this.memo!
       const index = this.shown ? this.selections(memo).indexOf(this.shown.prediction) : -1
@@ -489,13 +491,15 @@ export class ComposerGhost {
     const text = this.editor.plainText
     const offset = this.offset(text)
     const automatic = this.prediction(text, offset)
-    if (automatic && !this.atEdge() && this.selectable(this.memo!, automatic)) {
+    const inline = automatic && !this.atEdge() && this.selectable(this.memo!, automatic) ? automatic : undefined
+    if (inline) {
       const memo = this.memo!
-      const current = this.current(memo)
-      if (!this.selections(memo).some((candidate) => candidate !== current && this.selectable(memo, candidate))) return false
-      memo.picker = true
-      this.editor.requestRender()
-      return true
+      if (this.selections(memo).some((candidate) => candidate !== inline && this.selectable(memo, candidate))) {
+        memo.picker = true
+        this.editor.requestRender()
+        return true
+      }
+      if (this.fits(inline)) return false
     }
     const predictor = this.active()
     const marks = this.editor.extmarks.getAll()
@@ -503,9 +507,11 @@ export class ComposerGhost {
     if (!query) return false
     const allowReplacement = marks.length === 0 && offset === text.length
     const edge = this.atEdge()
-    const memo: CandidateMemo = { text, offset, marks: this.marksKey(), revision: predictor.modelRevision, predictor, predictions: [], index: 0, summoned: true, prefix: query.prefix, picker: edge }
+    const memo: CandidateMemo = { text, offset, marks: this.marksKey(), revision: predictor.modelRevision, predictor, predictions: [], index: 0, summoned: true, prefix: query.prefix, picker: edge, edge }
     memo.predictions = predictor.candidates(query, 5, true, allowReplacement).filter((prediction) =>
       (allowReplacement || !prediction.replace) && this.selectable(memo, prediction))
+    if (inline && memo.predictions.length < 2) return false
+    if (inline) memo.index = Math.max(0, memo.predictions.findIndex((candidate) => candidate.word === inline.word))
     if (!memo.predictions.length || (edge && (!this.alternatives || !this.pickerLayout(memo, this.available(memo))))) return false
     memo.picker = edge || memo.predictions.length > 1
     this.dismissed = undefined

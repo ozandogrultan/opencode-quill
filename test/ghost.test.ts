@@ -610,7 +610,39 @@ test("closing a picker opened with no columns left restores automatic suggestion
   expect(fixture.captureCharFrame()).not.toContain("complete")
 })
 
-test("a selection that closes a picker with no columns left discards its summoned words", async () => {
+test.each([true, false])("summon finds other words when the only automatic one is clipped (painted: %s)", async (painted) => {
+  const fixture = await setup("please please comp", 23, false, () => false, 6, "Ctrl+Y")
+  const predictor = new WordPredictor([{ word: "complicated", count: 100 }, { word: "company", count: 10 }, { word: "compare", count: 10 }])
+  const ranked = predictor.candidates.bind(predictor)
+  spyOn(fixture.predictor, "candidates").mockImplementation(ranked)
+  fixture.ghost.invalidate()
+  if (painted) {
+    await fixture.renderOnce()
+    expect(fixture.captureCharFrame()).toContain("compli…")
+  }
+  expect(fixture.ghost.canCycle()).toBe(false)
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.captureCharFrame()).toContain("› complicated")
+  expect(fixture.captureCharFrame()).toContain("company")
+  expect(fixture.captureCharFrame()).toContain("compare")
+  expect(fixture.ghost.cycle(1)).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toMatch(/^please please comp(any|are)$/)
+})
+
+test("summon falls through when a clipped word has no alternatives", async () => {
+  const fixture = await setup("please comp", 16, false, () => false, 6, "Ctrl+Y")
+  expect(fixture.captureCharFrame()).toContain("please comple…")
+  expect(fixture.ghost.summon()).toBe(false)
+  expect(fixture.ghost.visible()).toBe(true)
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please complete")
+})
+
+test.each([0, 1])("a selection that moves the cursor by %i and closes a picker with no columns left discards its summoned words", async (moved) => {
   const fixture = await setup("please please comp", 20, false, () => false, 4, "Ctrl+Y")
   spyOn(fixture.predictor, "candidates").mockImplementation((_query, _limit, summoned) =>
     summoned ? [{ word: "complete", suffix: "lete", confidence: 0.1 }] : [])
@@ -620,10 +652,12 @@ test("a selection that closes a picker with no columns left discards its summone
   await fixture.renderOnce()
   expect(fixture.ghost.pickerVisible()).toBe(true)
   fixture.view.selected = true
+  fixture.editor.cursorOffset -= moved
   fixture.editor.requestRender()
   await fixture.renderOnce()
   expect(fixture.ghost.visible()).toBe(false)
   fixture.view.selected = false
+  fixture.editor.gotoBufferEnd()
   fixture.resize(60, 8)
   fixture.editor.parent!.width = 60
   await fixture.renderOnce()
