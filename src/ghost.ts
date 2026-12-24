@@ -179,11 +179,12 @@ export class ComposerGhost {
     return (this.room() > 0 || (memo.picker && this.atEdge())) && this.clippable(memo, prediction)
   }
 
-  private available(memo: CandidateMemo, picker = memo.picker): Prediction[] {
+  private available(memo: CandidateMemo): Prediction[] {
     const choices = this.selections(memo).filter((candidate) => this.selectable(memo, candidate))
-    if (!picker) return choices
+    const edge = this.atEdge()
     const listed = choices.filter((candidate) => candidate === memo.prompt || this.pickerLayout(memo, [candidate]))
-    return listed.length > (this.atEdge() ? 0 : 1) && this.pickerLayout(memo, listed) ? listed : choices
+    if (edge) listed.splice(Math.max(0, this.editor.screenY - 2))
+    return listed.length > (edge ? 0 : 1) && this.pickerLayout(memo, listed) ? listed : choices
   }
 
   private clip(text: string, room: number): string {
@@ -338,17 +339,21 @@ export class ComposerGhost {
     }
     const cursor = this.editor.visualCursor
     const room = this.room()
-    if (!this.selectable(this.memo!, prediction)) {
+    const memo = this.memo!
+    if (!memo.picker && !this.selectable(memo, prediction)) {
       this.shown = undefined
       return
     }
     const edge = this.atEdge()
     const x = this.editor.screenX + cursor.visualCol
     const y = this.editor.screenY + cursor.visualRow
-    const memo = this.memo!
     const choices = this.selections(memo)
-    const fitting = choices.length > 1 || edge ? this.available(memo) : []
-    if (memo.picker && fitting.length && !fitting.includes(prediction)) {
+    const fitting = choices.length > 1 || memo.picker ? this.available(memo) : []
+    if (memo.picker && !fitting.length) {
+      this.shown = undefined
+      return
+    }
+    if (memo.picker && !fitting.includes(prediction)) {
       prediction = fitting[0]
       memo.index = choices.indexOf(prediction)
     }
@@ -357,7 +362,7 @@ export class ComposerGhost {
     const attempted = memo.picker && (fitting.length > 1 || edge)
     const picker = !!options && attempted && this.paintPicker(buffer, x, y, fitting, prediction, options)
     if (edge && !picker) {
-      memo.picker = false
+      this.memo = undefined
       this.shown = undefined
       return
     }
@@ -367,7 +372,7 @@ export class ComposerGhost {
       try {
         const color = this.color()
         buffer.drawText(ghost, x, y, color, this.editor.backgroundColor)
-        if (options && !picker && (options.summon || options.cycle || memo.picker)) {
+        if (options && !picker && fitting.includes(prediction) && (options.summon || options.cycle || memo.picker)) {
           const counter = `  ${fitting.indexOf(prediction) + 1}/${fitting.length}`
           const width = this.editor.editBuffer.measureText(ghost)
           if (width + this.editor.editBuffer.measureText(counter) <= room) {
@@ -442,6 +447,7 @@ export class ComposerGhost {
       if (usage) usage.dismissed++
     }
     memo.picker = false
+    if (this.atEdge()) this.memo = undefined
     this.shown = undefined
     this.editor.requestRender()
     return true
@@ -497,9 +503,8 @@ export class ComposerGhost {
     const edge = this.atEdge()
     const memo: CandidateMemo = { text, offset, marks: this.marksKey(), revision: predictor.modelRevision, predictor, predictions: [], index: 0, summoned: true, prefix: query.prefix, picker: edge }
     memo.predictions = predictor.candidates(query, 5, true, allowReplacement).filter((prediction) =>
-      (allowReplacement || !prediction.replace) && this.selectable(memo, prediction) && (!edge || this.pickerLayout(memo, [prediction])))
-    if (edge) memo.predictions.splice(Math.max(0, this.editor.screenY - 2))
-    if (!memo.predictions.length || (edge && !this.alternatives)) return false
+      (allowReplacement || !prediction.replace) && this.selectable(memo, prediction))
+    if (!memo.predictions.length || (edge && (!this.alternatives || !this.pickerLayout(memo, this.available(memo))))) return false
     memo.picker = edge || memo.predictions.length > 1
     this.dismissed = undefined
     this.memo = memo
@@ -512,7 +517,7 @@ export class ComposerGhost {
     const memo = this.memo!
     const choices = this.selections(memo)
     const shown = choices.indexOf(this.current(memo) ?? choices[0])
-    const fitting = this.available(memo, true).map((candidate) => choices.indexOf(candidate))
+    const fitting = this.available(memo).map((candidate) => choices.indexOf(candidate))
     if (fitting.length < 2) return false
     const position = fitting.indexOf(shown)
     memo.index = position < 0

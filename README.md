@@ -323,7 +323,8 @@ alternative, with or without the picker drawn.
 Cycling skips next words, corrections and prompts that don't fit on the cursor
 row; longer word completions are cut short with `…`. Up and Down keep
 their normal behavior when no picker is visible. Words too wide for the picker
-box are left out of it.
+box are left out of it, the inline counter and cycling whenever the picker can be
+drawn.
 
 Each key may be bound to only one action, keys must not contain commas, and
 `up` and `down` are reserved for the picker.

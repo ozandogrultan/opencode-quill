@@ -574,6 +574,65 @@ test("summon opens the picker when no columns are left, even for one completion"
   expect(fixture.editor.plainText).toBe("please please complete")
 })
 
+test("closing a picker opened with no columns left restores automatic suggestions", async () => {
+  const fixture = await setup("please please comp", 20, false, () => false, 3, "Ctrl+Y")
+  const automatic = [
+    { word: "complete", suffix: "lete", confidence: 0.4 },
+    { word: "compare", suffix: "are", confidence: 0.3 },
+    { word: "company", suffix: "any", confidence: 0.3 },
+  ]
+  const candidates = spyOn(fixture.predictor, "candidates").mockReturnValue(automatic)
+  const reopen = async (width: number) => {
+    fixture.resize(width, 8)
+    fixture.editor.parent!.width = width
+    await fixture.renderOnce()
+  }
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› complete")
+  expect(fixture.captureCharFrame()).not.toContain("compare")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await reopen(60)
+  expect(fixture.captureCharFrame()).toContain("please please complete  1/3")
+  expect(fixture.ghost.canCycle()).toBe(true)
+  await reopen(20)
+  candidates.mockImplementation((_query, _limit, summoned) => summoned ? automatic : [])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await reopen(60)
+  expect(fixture.ghost.visible()).toBe(false)
+  expect(fixture.captureCharFrame()).not.toContain("complete")
+})
+
+test("the inline counter matches cycling when a word is too wide for the picker", async () => {
+  const fixture = await setup("comp", 24, false, () => true, 6, "Ctrl+Y")
+  spyOn(fixture.predictor, "candidates").mockReturnValue([
+    { word: "compartmentalization", suffix: "artmentalization", confidence: 0.4 },
+    { word: "complete", suffix: "lete", confidence: 0.3 },
+    { word: "compare", suffix: "are", confidence: 0.3 },
+  ])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› complete")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("complete  1/2")
+  expect(fixture.ghost.cycle(-1)).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› compare")
+  expect(fixture.ghost.dismiss()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("compare  2/2")
+})
+
 test("summon falls through when no columns are left and the picker has no room", async () => {
   const fixture = await setup("please comp", 13, false, () => false, 1, "Ctrl+Y")
   expect(fixture.ghost.visible()).toBe(false)
@@ -1436,4 +1495,25 @@ test("full prompts fall back to words when they do not fit or the draft is not p
   marked.editor.extmarks.create({ start: 0, end: 6 })
   await marked.renderOnce()
   expect(marked.captureCharFrame()).not.toContain("full suite")
+})
+
+test("shrinking an open picker moves the selection off a full prompt that no longer fits", async () => {
+  const fixture = await promptSetup("please ru", 60, undefined, 6)
+  spyOn(fixture.predictor, "candidates").mockReturnValue([
+    { word: "run", suffix: "n", confidence: 0.6 },
+    { word: "rust", suffix: "st", confidence: 0.4 },
+  ])
+  fixture.ghost.invalidate()
+  await fixture.renderOnce()
+  expect(fixture.ghost.summon()).toBe(true)
+  await fixture.renderOnce()
+  expect(fixture.captureCharFrame()).toContain("› please run the full suite again")
+  fixture.resize(24, 9)
+  fixture.editor.parent!.width = 24
+  await fixture.renderOnce()
+  expect(fixture.ghost.pickerVisible()).toBe(true)
+  expect(fixture.captureCharFrame()).toContain("› run")
+  expect(fixture.captureCharFrame()).toContain("please run")
+  expect(fixture.ghost.accept()).toBe(true)
+  expect(fixture.editor.plainText).toBe("please run")
 })
